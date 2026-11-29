@@ -402,7 +402,9 @@ export async function POST(request) {
       durationMs: Date.now() - startTime,
       errors: result.errors.slice(0, 10),
       sourceMeta: result.sourceMeta,
-      ...(body.runToken && result.continuation ? { playerSteps: true } : {}),
+      ...(body.runToken && result.continuation
+        ? { playerSteps: true, adaptiveOmissions: true }
+        : {}),
       ...(result.enrichPlayer ? { enrichPlayer: result.enrichPlayer } : {}),
     });
   } catch (err) {

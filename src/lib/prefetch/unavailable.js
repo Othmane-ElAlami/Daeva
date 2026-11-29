@@ -1,7 +1,15 @@
-// A small number of inaccessible characters may be replaced by the next CP
-// ranks. An outage must still fail the refresh and retain the last good cache.
-export const MAX_UNAVAILABLE_PROFILES = 25;
+// Keep the original allowance while a refresh is still building its sample.
+// Going beyond 25 requires three complete builds for each omission. This
+// permits at most 33 omissions for a top-100 population.
+const BASE_OMISSION_LIMIT = 25;
 export const MAX_CONSECUTIVE_UNAVAILABLE = 5;
+
+export function populationOmissionLimit(processedCount, adaptive = true) {
+  return adaptive
+    ? Math.max(BASE_OMISSION_LIMIT, Math.floor(processedCount / 3))
+    : BASE_OMISSION_LIMIT;
+}
+
 export const UNAVAILABLE_CODES = [
   "PROFILE_NOT_FOUND",
   "PROFILE_UNAVAILABLE",

@@ -10,7 +10,7 @@ import { COMBAT_POWER, populationKey, isHistoricalOnly } from "./discovery-confi
 import { characterKey, matchesPlayerFilters } from "./regions.js";
 import { getPrefetchCache } from "./prefetch/cache.js";
 import { cachedAnalysis } from "./prefetch/population.js";
-import { MAX_UNAVAILABLE_PROFILES } from "./prefetch/unavailable.js";
+import { populationOmissionLimit } from "./prefetch/unavailable.js";
 import {
   leaderboardTypes,
   classRankingIds,
@@ -51,7 +51,11 @@ export function validateContinuation(value, config) {
   )
     return false;
   const unavailable = value.sourceMeta.unavailablePlayers || [];
-  if (!Array.isArray(unavailable) || unavailable.length > MAX_UNAVAILABLE_PROFILES) return false;
+  if (
+    !Array.isArray(unavailable) ||
+    unavailable.length > populationOmissionLimit(value.processedCount)
+  )
+    return false;
   const players = [...value.players, ...value.processedPlayers, ...unavailable];
   return (
     players.every(

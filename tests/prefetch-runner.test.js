@@ -80,16 +80,20 @@ describe("scheduled Combat Power runner", () => {
       );
     }
   );
-  it.each(["total", "consecutive"])(
-    "retains the %s unavailable-profile safeguard with a specific diagnostic",
-    async (limit) => {
-      const count = limit === "total" ? 25 : 5;
+  it.each([
+    ["before sufficient progress", 75, true, 25, "population"],
+    ["after sufficient progress", 93, true, 31, "population"],
+    ["with an older Worker", 93, false, 25, "population"],
+    ["after consecutive misses", 93, true, 5, "consecutive"],
+  ])(
+    "bounds unavailable-profile recovery %s",
+    async (_label, processedCount, adaptiveOmissions, count, limit) => {
       const current = {
         ...continuation,
-        processedCount: 93,
+        processedCount,
         sourceMeta: {
           unavailablePlayers: Array.from({ length: count }, (_, index) => ({
-            preparedBuildCount: limit === "total" ? index : 93,
+            preparedBuildCount: limit === "population" ? index : processedCount,
           })),
         },
       };
@@ -98,7 +102,8 @@ describe("scheduled Combat Power runner", () => {
           ? Response.json({ code: "ENRICHMENT_FAILED" }, { status: 502 })
           : Response.json({
               ...baseResponse,
-              playerCount: 93,
+              playerCount: processedCount,
+              adaptiveOmissions,
               continuation: current,
               enrichPlayer: player,
               sourceMeta: current.sourceMeta,
@@ -111,9 +116,7 @@ describe("scheduled Combat Power runner", () => {
         });
       });
       await expect(runCombatPowerPrefetch({ ...options, request, enrich })).rejects.toThrow(
-        limit === "total"
-          ? "population omission limit 25 reached"
-          : "consecutive omission limit 5 reached"
+        `${limit} omission limit ${count} reached`
       );
       expect(enrich).toHaveBeenCalledOnce();
       const failed = JSON.parse(request.mock.calls.at(-1)[1].body);

@@ -6,8 +6,8 @@ import { COMBAT_POWER, CP_SOURCE } from "../src/lib/discovery-config.js";
 import { createScheduledJSON } from "../src/lib/prefetch/upstream.js";
 import { advanceRunnerPlayer, runnerPublicationCheckpoint } from "../src/lib/prefetch/handoff.js";
 import {
-  MAX_UNAVAILABLE_PROFILES,
   MAX_CONSECUTIVE_UNAVAILABLE,
+  populationOmissionLimit,
   unavailableCode,
   unavailableStreak,
 } from "../src/lib/prefetch/unavailable.js";
@@ -40,6 +40,7 @@ export async function runCombatPowerPrefetch({
   // Replaying a lost first response must not wait on a lease we just acquired.
   const runToken = crypto.randomUUID();
   let playerSteps = false;
+  let adaptiveOmissions = false;
   let continuation;
   let enrichedBuild;
   let unavailable;
@@ -211,6 +212,8 @@ export async function runCombatPowerPrefetch({
         continue;
       }
       if (data.playerSteps === true) playerSteps = true;
+      // An older Worker may still enforce 25 while the new runner is active.
+      if (data.adaptiveOmissions === true) adaptiveOmissions = true;
       if (step) {
         const next = data.playerPrepared
           ? runnerPublicationCheckpoint(advanceRunnerPlayer(continuation), 100)
@@ -302,15 +305,13 @@ export async function runCombatPowerPrefetch({
         } catch (error) {
           const code = unavailableCode(error);
           if (code && (attempt || error.retryable === false || error.retryExhausted)) {
+            const omissionLimit = populationOmissionLimit(data.playerCount, adaptiveOmissions);
             const streak = unavailableStreak(continuation);
-            if (
-              unavailableCount >= MAX_UNAVAILABLE_PROFILES ||
-              streak >= MAX_CONSECUTIVE_UNAVAILABLE
-            )
+            if (unavailableCount >= omissionLimit || streak >= MAX_CONSECUTIVE_UNAVAILABLE)
               throw new Error(
                 `Too many unavailable profiles: ${
-                  unavailableCount >= MAX_UNAVAILABLE_PROFILES
-                    ? `population omission limit ${MAX_UNAVAILABLE_PROFILES} reached`
+                  unavailableCount >= omissionLimit
+                    ? `population omission limit ${omissionLimit} reached`
                     : `consecutive omission limit ${MAX_CONSECUTIVE_UNAVAILABLE} reached`
                 } (${unavailableCount} omitted, ${streak} consecutive); previous dataset retained.`
               );

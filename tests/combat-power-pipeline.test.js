@@ -1297,9 +1297,14 @@ describe("official build enrichment, ranking and continuation", () => {
     async (scenario) => {
       const duplicate = scenario === "duplicate";
       const unavailable = scenario === "unavailable";
+      // Reproduce the late KR Ranger failure: 99 complete builds, 25 earlier
+      // misses, then one more missing profile before the final complete build.
+      const omittedRanks = new Set(
+        unavailable ? [...Array.from({ length: 25 }, (_, index) => (index + 1) * 4), 125] : []
+      );
       const cachedCount = scenario === "mixed-cache" ? 5 : 0;
       const discovery = fixture("global");
-      discovery.entries = Array.from({ length: unavailable ? 101 : 100 }, (_, index) => ({
+      discovery.entries = Array.from({ length: 100 + omittedRanks.size }, (_, index) => ({
         ...discovery.entries[0],
         characterId: `runner-${index}`,
         rank: index + 1,
@@ -1357,11 +1362,11 @@ describe("official build enrichment, ranking and continuation", () => {
           fetchedAt
         );
       const enrich = vi.fn(async (player) => {
-        if (unavailable && player.characterId === "runner-0") {
-          const error = new Error("Official character profile is unavailable.");
-          Object.assign(error, { code: "PROFILE_UNAVAILABLE", retryExhausted: true });
-          throw error;
-        }
+        if (omittedRanks.has(player.rank))
+          return {
+            warnings: ["Item detail returned HTTP 404 from both transports"],
+            itemFailures: [{ status: 404, officialFailure: { status: 404 } }],
+          };
         return {
           build: { ...sampleBuild, ...buildPlayerMetadata(player), buildFetchedAt: fetchedAt },
           warnings: [],
@@ -1416,10 +1421,10 @@ describe("official build enrichment, ranking and continuation", () => {
         complete: true,
         buildCount: 100,
         enrichedCount: 100 - cachedCount,
-        requests: scenario === "legacy-runner" ? 102 : unavailable ? 202 : cachedCount ? 196 : 201,
-        unavailableCount: unavailable ? 1 : 0,
+        requests: scenario === "legacy-runner" ? 102 : cachedCount ? 196 : 201 + omittedRanks.size,
+        unavailableCount: omittedRanks.size,
       });
-      expect(enrich).toHaveBeenCalledTimes(unavailable ? 101 : 100 - cachedCount);
+      expect(enrich).toHaveBeenCalledTimes(100 + omittedRanks.size - cachedCount);
       if (scenario === "complete") {
         expect(startTokens).toHaveLength(2);
         expect(startTokens[1]).toBe(startTokens[0]);
@@ -1442,7 +1447,9 @@ describe("official build enrichment, ranking and continuation", () => {
       });
       expect(cached.builds[0].buildFetchedAt).toBe(fetchedAt);
       expect(cached.builds.map((build) => build.rank)).toEqual(
-        Array.from({ length: 100 }, (_, i) => i + 1 + (unavailable || (duplicate && i > 0) ? 1 : 0))
+        entries
+          .filter((entry) => !omittedRanks.has(entry.rank) && entry.characterId !== "runner-`0")
+          .map((entry) => entry.rank)
       );
       expect(cached.data.sourceMeta.discoveryDuplicatesIgnored).toBe(duplicate ? 1 : 0);
       expect((await getAllPrefetchEntries(db))[0].discoveryDuplicatesIgnored).toBe(
@@ -1450,11 +1457,18 @@ describe("official build enrichment, ranking and continuation", () => {
       );
       expect(canQuickBuild(cached.data, cached.builds)).toBe(true);
       if (unavailable) {
-        expect(cached.data.sourceMeta.unavailablePlayers).toMatchObject([
-          { characterId: "runner-0", rank: 1, code: "PROFILE_UNAVAILABLE" },
+        expect(cached.data.sourceMeta.unavailablePlayers.map((player) => player.rank)).toEqual([
+          ...omittedRanks,
         ]);
-        expect(sourceHealthText(cached.data.sourceMeta)).toContain("1 unavailable profile omitted");
-        expect((await getAllPrefetchEntries(db))[0].unavailableCount).toBe(1);
+        expect(cached.data.sourceMeta.unavailablePlayers.at(-1)).toMatchObject({
+          rank: 125,
+          code: "ITEM_UNAVAILABLE",
+          preparedBuildCount: 99,
+        });
+        expect(sourceHealthText(cached.data.sourceMeta)).toContain(
+          "26 unavailable profiles omitted"
+        );
+        expect((await getAllPrefetchEntries(db))[0].unavailableCount).toBe(26);
         expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM player_cache").get().n).toBe(100);
       }
       enrich.mockClear();

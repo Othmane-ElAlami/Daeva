@@ -181,12 +181,12 @@ refresh directly instead of spending minutes on the rest of an unusable build.
 If an individual profile or item remains unavailable, the scheduler can try the
 next CP-ranked character to prepare 100 complete available builds. It retains
 the actual ranks and reports omitted profiles in source details and admin status.
-At most 25 profiles may be omitted; six consecutive unavailable profiles stop the
-refresh. Rate limits, authentication errors and transport failures remain job
-failures. An incomplete population never replaces the last complete dataset.
-Failure diagnostics distinguish the total omission limit from the consecutive
-limit and include the counts. Reaching either safeguard remains a failed refresh,
-even if a large usable prefix has already been prepared.
+A scheduled refresh can omit up to 25 unavailable profiles. To go beyond 25,
+it must have prepared at least three complete builds per omission, allowing up
+to 33 omissions for a top-100 population. Six consecutive unavailable profiles
+stop the refresh. Rate limits, authentication errors and transport failures
+remain job failures. Diagnostics report the limit and counts on failure.
+A refresh publishes only when the complete dataset is ready.
 
 There is no server-startup prefetch loop. Region/class jobs run with at most three active jobs. The authenticated API owns Shugo discovery, cache reuse, refresh leases and publication. `scripts/prefetch-combat-power.mjs` fetches missing official character/item builds on the GitHub Actions runner, avoiding Worker CPU limits during enrichment. It uses the same build-fetching code as interactive analysis, with four item workers and one character at a time per scheduled job. Those workers share the same 500 ms per-host request spacing; extra workers absorb response latency without raising that request-rate cap. Interactive enrichment retains two item workers. Complete official character caches younger than six hours are reused. A complete job publishes its full player builds and aggregates to D1; continuation work and failed/partial refreshes preserve the previous full snapshot. Recently completed jobs are skipped for 330 minutes; datasets are fresh for 420 minutes and remain usable as stale data for up to seven days.
 
