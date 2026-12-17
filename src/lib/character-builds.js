@@ -86,7 +86,9 @@ async function officialJSON(
       throw error;
     // The fallback transports the same first-party JSON, never Shugo build HTML.
     try {
-      return await read(proxyUrl(url), makeHeaders(`${baseUrl}/leaderboard`));
+      return await read(proxyUrl(url), makeHeaders(`${baseUrl}/leaderboard`), {
+        retryProfileTimeout: (path === "equipment" || path === "info") && !terminalFailure(error),
+      });
     } catch (fallbackError) {
       if (fallbackError !== error) fallbackError.officialFailure = error;
       throw fallbackError;

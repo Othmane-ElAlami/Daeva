@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import { X509Certificate } from "node:crypto";
 import { rootCertificates } from "node:tls";
 import { createScheduledJSON } from "../src/lib/prefetch/upstream.js";
-import { createBudget, fetchJSON, subrequestBudgetExhausted } from "../src/lib/scraper-shared.js";
+import {
+  createBudget,
+  fetchJSON,
+  subrequestBudgetExhausted,
+  UpstreamTimeoutError,
+} from "../src/lib/scraper-shared.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -105,6 +110,20 @@ describe("scheduled upstream transport", () => {
     expect(starts[3] - starts[2]).toBeGreaterThanOrEqual(60000);
     expect(transport.metrics.retries).toBe(2);
   });
+  it("stops after one delayed retry for an exhausted proxy profile timeout", async () => {
+    const request = vi.fn(async () => {
+      throw new UpstreamTimeoutError(20000);
+    });
+    const onRetry = vi.fn();
+    const transport = clocked({ request, onRetry });
+    await expect(
+      transport.json("https://shugo.gg/api/proxy", {}, "GET", null, null, null, 20000, undefined, {
+        retryProfileTimeout: true,
+      })
+    ).rejects.toMatchObject({ code: "UPSTREAM_TIMEOUT", retryExhausted: true });
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(onRetry.mock.calls.map(([retry]) => retry.delayMs)).toEqual([5000, 15000, 300000]);
+  });
   it("keeps request spacing with four item workers waiting for slow responses", async () => {
     vi.useFakeTimers();
     const starts = [];
@@ -153,6 +172,35 @@ describe("scheduled upstream transport", () => {
     expect(starts[2] - starts[1]).toBeGreaterThanOrEqual(500);
     expect(budget.used).toBe(3);
     expect(transport.metrics).toEqual({ retries: 1, rateLimits: 1, transportFallbacks: 0 });
+  });
+
+  it("shares one 429 wait budget across overlapping item cooldowns on the same host", async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    const attempts = new Set();
+    const retryStarts = [];
+    const transport = createScheduledJSON({ maxCooldownMs: 65000 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => {
+        if (attempts.has(url)) {
+          retryStarts.push(Date.now() - started);
+          return Response.json({ id: url });
+        }
+        attempts.add(url);
+        // All four requests are in flight before the first 429 arrives.
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        return new Response("rate limited", { status: 429, headers: { "Retry-After": "60" } });
+      })
+    );
+    const urls = Array.from({ length: 4 }, (_, index) => `https://shugo.gg/item-${index}`);
+    const completed = expect(
+      Promise.all(urls.map((url) => transport.json(url, {})))
+    ).resolves.toEqual(urls.map((url) => ({ id: url })));
+    await vi.advanceTimersByTimeAsync(70000);
+    await completed;
+    expect(retryStarts).toEqual([63500, 64500, 65500, 66500]);
+    expect(transport.metrics).toMatchObject({ retries: 4, rateLimits: 4 });
   });
 
   it("preserves HTTP-date Retry-After and keeps the timeout active while reading the body", async () => {

@@ -292,6 +292,10 @@ export async function analyze(
       };
     } catch (error) {
       if (error instanceof subrequestBudgetExhausted) throw error;
+      if (enrichExternally && error.code === "TIMEOUT")
+        throw new AllProvidersFailedError(`Combat Power page ${page} failed: ${error.message}`, {
+          cause: error,
+        });
       errors.push(`Additional discovery page unavailable: ${error.message}`);
       sourceMeta = { ...sourceMeta, hasMore: false, buildHealth: "partial" };
       break;

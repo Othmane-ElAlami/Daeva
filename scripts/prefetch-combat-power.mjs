@@ -84,12 +84,16 @@ export async function runCombatPowerPrefetch({
       ),
   });
 
-  async function retryAPI(response, attempt, detail) {
+  async function retryAPI(response, attempt, detail, discoveryTimedOut = false) {
     // Gateway/platform failures can outlast a short 2/4-second retry window,
     // including the final publication after all character work has finished.
     // Broken connections and truncated HTTP-200 bodies need the same recovery
     // window as gateway errors. Replaying still uses the identical checkpoint.
-    let delay = 30000 * (attempt + 1);
+    // A typed discovery timeout gets one later probe after the
+    // ordinary retries. The API has released the lease on that response.
+    const delayedDiscovery = discoveryTimedOut && attempt === 2;
+    const maxDelay = delayedDiscovery ? 240000 : 120000;
+    let delay = delayedDiscovery ? maxDelay : 30000 * (attempt + 1);
     const retryAfter = response?.headers.get("retry-after");
     if (retryAfter) {
       const requested = /^\d+$/.test(retryAfter)
@@ -99,16 +103,16 @@ export async function runCombatPowerPrefetch({
     }
     // Keep recovery inside the ten-minute population lease. Never retry sooner
     // than requested if the server asks for a longer pause than this job allows.
-    if (delay > 120000)
+    if (delay > maxDelay)
       throw new Error(`Prefetch API recovery exceeds the retry wait limit (${detail}).`);
     log(
-      `${region}/${cls}: retrying API response (${detail}, attempt ${attempt + 1}/3) in ${Math.ceil(delay / 1000)}s`
+      `${region}/${cls}: retrying API response (${detail}, attempt ${attempt + 1}/${discoveryTimedOut ? 4 : 3}) in ${Math.ceil(delay / 1000)}s`
     );
     await wait(delay);
   }
 
   async function post(body) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       let response;
       let data;
       let text = "";
@@ -136,7 +140,7 @@ export async function runCombatPowerPrefetch({
         }${type ? `, ${safeText(type, 80)}` : ""}${
           transportCode ? `, ${safeText(transportCode, 80)}` : ""
         }: ${safeText(reason, 160)}`;
-        if (attempt === 2 || [400, 401, 403, 404].includes(response?.status))
+        if (attempt >= 2 || [400, 401, 403, 404].includes(response?.status))
           throw new Error(
             `Prefetch API returned an unavailable or malformed response (${detail}).`
           );
@@ -149,10 +153,17 @@ export async function runCombatPowerPrefetch({
         const detail = `HTTP ${response.status}, ${safeText(data?.code || "unknown", 80)}${
           typeof data?.error === "string" ? `: ${safeText(data.error, 300)}` : ""
         }`;
-        if ([500, 502, 503, 504].includes(response.status) && attempt < 2) {
+        const discoveryTimedOut =
+          response.status === 503 &&
+          data?.code === "UPSTREAM_UNAVAILABLE" &&
+          data.retryable === true;
+        if (
+          ([500, 502, 503, 504].includes(response.status) && attempt < 2) ||
+          (discoveryTimedOut && attempt === 2)
+        ) {
           // Replay only this checkpoint/upload/publication, never discovery or
           // enrichment that has already succeeded.
-          await retryAPI(response, attempt, detail);
+          await retryAPI(response, attempt, detail, discoveryTimedOut);
           continue;
         }
         throw Object.assign(new Error(`Prefetch API failed (${detail}).`), { code: data?.code });

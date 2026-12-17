@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Verify corrupt Combat Power duplicates across adjacent ranking pages before omitting them. Retry discovery timeouts from the pending page checkpoint and count overlapping upstream rate-limit cooldowns once per host.
+- Recover from short Shugo outages with one delayed retry after scheduled discovery or profile timeouts. Retain completed work, renew the active lease during profile recovery and publish only a complete population.
 - Let scheduled Combat Power prefetch continue past 25 unavailable profiles when enough complete builds have already been prepared. Backfill in rank order within a bounded allowance and retain the last complete dataset if the refresh fails.
 - Restore scheduled Taiwan character requests by supplying the missing, root-verified public TLS intermediate without disabling certificate validation. Report certificate failures explicitly and stop redundant host retries. Stop unused scheduled item work after exhausted transport recovery, retaining in-flight results and the last complete cache.
 - Give interrupted scheduled API connections and malformed responses the same bounded 30/60-second recovery window as server errors, replaying the existing checkpoint without repeating enrichment. Share upstream service/gateway `Retry-After` cooldowns with queued workers on that host. Keep omission limits unchanged and report which limit was reached with its counts; failed refreshes retain the last complete dataset.

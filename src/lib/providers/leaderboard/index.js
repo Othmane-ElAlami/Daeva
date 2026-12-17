@@ -63,5 +63,7 @@ export async function getLeaderboard(config, budget) {
 
   // If all providers failed, throw an aggregate error
   const details = errors.map((e) => e.message).join(" | ");
-  throw new AllProvidersFailedError(`All leaderboard providers failed: ${details}`);
+  throw new AllProvidersFailedError(`All leaderboard providers failed: ${details}`, {
+    cause: errors.length === 1 ? errors[0] : undefined,
+  });
 }

@@ -46,6 +46,57 @@ describe("Shugo Combat Power public contract", () => {
       health: "complete",
     });
   });
+  it.each([
+    ["following page", 1, true],
+    ["preceding page", 2, true],
+    ["unmatched adjacent page", 1, false],
+  ])(
+    "checks a corrupt ID against the %s before accepting the page",
+    async (_label, page, match) => {
+      const fixturePage = fixture("global-malformed-duplicate");
+      const [canonical, malformed, other] = fixturePage.entries;
+      const proofPage = page === 1 ? 2 : 1;
+      if (!match)
+        canonical.profileImg = canonical.profileImg.replace("charKey=1000", "charKey=9999");
+      const rows = {
+        [page]: [
+          { ...other, rank: page * 100 - 1 },
+          { ...malformed, rank: page * 100 },
+        ],
+        [proofPage]: [{ ...canonical, rank: (proofPage - 1) * 100 + 1 }],
+      };
+      const fetch = vi.fn(async (url) => {
+        const current = Number(new URL(url).searchParams.get("page"));
+        return Response.json({
+          ...fixturePage,
+          page: current,
+          total: 200,
+          totalPages: 2,
+          hasMore: current === 1,
+          entries: rows[current],
+        });
+      });
+      vi.stubGlobal("fetch", fetch);
+      const budget = createBudget();
+      const result = getLeaderboard(
+        { ...config, cls: "templar", startPage: page, maxPages: 1 },
+        budget
+      );
+      if (match) {
+        const { rankings, meta } = await result;
+        expect(rankings.map(({ characterId, rank }) => ({ characterId, rank }))).toEqual([
+          { characterId: other.characterId, rank: page * 100 - 1 },
+        ]);
+        expect(meta).toMatchObject({ page, hasMore: page === 1, discoveryDuplicatesIgnored: 1 });
+      } else {
+        await expect(result).rejects.toThrow("without a verified duplicate");
+      }
+      expect(
+        fetch.mock.calls.map(([url]) => Number(new URL(url).searchParams.get("page")))
+      ).toEqual([page, proofPage]);
+      expect(budget.used).toBe(2);
+    }
+  );
   it.each(["missing", "name", "profile", "server"])(
     "rejects a corrupt ID without matching profile evidence (%s)",
     (invalid) => {

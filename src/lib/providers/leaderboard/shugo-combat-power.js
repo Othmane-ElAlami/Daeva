@@ -23,6 +23,7 @@ function timestamp(value) {
 }
 
 const validCharacterId = (id) => /^[A-Za-z0-9_+\/-]+={0,2}$/.test(id);
+const MAX_PAGES = 3;
 
 function officialProfileKey(player) {
   try {
@@ -54,7 +55,7 @@ function officialProfileKey(player) {
   }
 }
 
-export function parseCombatPowerResponse(data, config) {
+function normalizePage(data, config) {
   const region = normalizeRegion(data?.region);
   if (
     !data ||
@@ -83,7 +84,7 @@ export function parseCombatPowerResponse(data, config) {
     config.cls || factionFilter || (config.serverId && config.serverId !== "all")
       ? "filtered"
       : "region";
-  const entries = data.entries.map((entry) => {
+  const rankings = data.entries.map((entry) => {
     if (
       typeof entry.characterId !== "string" ||
       !entry.characterId.trim() ||
@@ -151,32 +152,6 @@ export function parseCombatPowerResponse(data, config) {
       source: CP_SOURCE,
     };
   });
-  // Shugo can retain duplicate lookup records with corrupt ID punctuation.
-  // Discard one only when an unambiguous valid record for the same official
-  // profile image key and character metadata is present in this response.
-  // Keep that record's actual ID, CP and rank; never repair an ID string.
-  const canonical = new Map();
-  const hasMalformedId = entries.some((player) => !validCharacterId(player.characterId));
-  if (hasMalformedId) {
-    for (const player of entries) {
-      const key = officialProfileKey(player);
-      if (!key || !validCharacterId(player.characterId)) continue;
-      if (!canonical.has(key)) canonical.set(key, new Set());
-      canonical.get(key).add(player.characterId);
-    }
-  }
-  let discoveryDuplicatesIgnored = 0;
-  const rankings = hasMalformedId
-    ? entries.filter((player) => {
-        if (validCharacterId(player.characterId)) return true;
-        const matches = canonical.get(officialProfileKey(player));
-        if (!matches || matches.size !== 1)
-          fail("Malformed Combat Power character identifier without a verified duplicate.");
-        discoveryDuplicatesIgnored++;
-        return false;
-      })
-    : entries;
-  rankings.sort((a, b) => b.combatPower - a.combatPower || a.rank - b.rank);
   return {
     rankings,
     meta: {
@@ -199,15 +174,51 @@ export function parseCombatPowerResponse(data, config) {
       pageSize: data.limit,
       pagesFetched: 1,
       rankScope,
-      discoveryDuplicatesIgnored,
     },
   };
 }
 
+function verifyRankings(page, adjacent = []) {
+  const { rankings, meta } = page;
+  const malformed = rankings.filter((player) => !validCharacterId(player.characterId));
+  if (malformed.length) {
+    // A duplicate needs an unambiguous valid record with the same official
+    // profile key and character metadata. Its rank and ID stay with that record.
+    const canonical = new Map();
+    for (const player of [...rankings, ...adjacent]) {
+      if (!validCharacterId(player.characterId)) continue;
+      const key = officialProfileKey(player);
+      if (!key) continue;
+      if (!canonical.has(key)) canonical.set(key, new Set());
+      canonical.get(key).add(player.characterId);
+    }
+    for (const player of malformed) {
+      const key = officialProfileKey(player);
+      const matches = canonical.get(key);
+      if (matches?.size !== 1)
+        throw new ShugoCombatPowerError(
+          "Malformed Combat Power character identifier without a verified duplicate.",
+          key && !matches ? "UNVERIFIED_DUPLICATE" : "SCHEMA"
+        );
+    }
+  }
+  return {
+    rankings: rankings
+      .filter((player) => validCharacterId(player.characterId))
+      .sort((a, b) => b.combatPower - a.combatPower || a.rank - b.rank),
+    meta: { ...meta, discoveryDuplicatesIgnored: malformed.length },
+  };
+}
+
+export function parseCombatPowerResponse(data, config) {
+  return verifyRankings(normalizePage(data, config));
+}
+
 async function requestPage(url, budget) {
   budget?.consume();
+  const timeoutMs = 15000;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       headers: makeHeaders(`${baseUrl}/leaderboard`),
@@ -225,12 +236,18 @@ async function requestPage(url, budget) {
       );
     try {
       return await response.json();
-    } catch {
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
       throw new ShugoCombatPowerError("Combat Power returned malformed JSON.", "RESPONSE");
     }
   } catch (error) {
     if (error instanceof subrequestBudgetExhausted || error instanceof ShugoCombatPowerError)
       throw error;
+    if (controller.signal.aborted)
+      throw new ShugoCombatPowerError(
+        `Combat Power request timed out after ${timeoutMs}ms.`,
+        "TIMEOUT"
+      );
     throw new ShugoCombatPowerError(`Combat Power request failed: ${error.message}`, "NETWORK");
   } finally {
     clearTimeout(timer);
@@ -242,12 +259,14 @@ export async function getLeaderboard(config, budget) {
   const region = normalizeRegion(config.region || "GLOBAL");
   if (!region) fail("A single supported Combat Power region is required.");
   const startPage = config.startPage || 1;
-  const pageCount = Math.min(config.maxPages ?? Math.ceil((config.limit || 100) / 100), 3);
+  const pageCount = Math.min(config.maxPages ?? Math.ceil((config.limit || 100) / 100), MAX_PAGES);
   const rankings = [];
   const seen = new Set();
+  const pages = new Map();
   let meta;
   let discoveryDuplicatesIgnored = 0;
-  for (let page = startPage; page < startPage + pageCount; page++) {
+  async function loadPage(page) {
+    if (pages.has(page)) return pages.get(page);
     const params = new URLSearchParams({
       region,
       sort: "combatPower",
@@ -260,7 +279,25 @@ export async function getLeaderboard(config, budget) {
     const faction = normalizeFaction(config.race);
     if (faction) params.set("faction", faction);
     const data = await requestPage(`${baseUrl}/api/leaderboard/combat-power?${params}`, budget);
-    const result = parseCombatPowerResponse(data, { ...config, region, startPage: page });
+    const normalized = normalizePage(data, { ...config, region, startPage: page });
+    pages.set(page, normalized);
+    return normalized;
+  }
+  for (let page = startPage; page < startPage + pageCount; page++) {
+    const current = await loadPage(page);
+    let result;
+    try {
+      result = verifyRankings(current, rankings);
+    } catch (error) {
+      if (error.code !== "UNVERIFIED_DUPLICATE" || page > MAX_PAGES) throw error;
+      // A corrupt and canonical lookup can straddle the page boundary. Use
+      // adjacent pages as proof here, leaving their ranks for pagination.
+      const proof = [...rankings];
+      if (page > 1) proof.push(...(await loadPage(page - 1)).rankings);
+      if (page < MAX_PAGES && current.meta.hasMore)
+        proof.push(...(await loadPage(page + 1)).rankings);
+      result = verifyRankings(current, proof);
+    }
     discoveryDuplicatesIgnored += result.meta.discoveryDuplicatesIgnored;
     meta = { ...result.meta, discoveryDuplicatesIgnored, pagesFetched: page - startPage + 1 };
     for (const player of result.rankings) {

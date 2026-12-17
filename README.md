@@ -125,6 +125,10 @@ extend each wait up to two minutes; longer requested pauses fail explicitly.
 Connection failures and interrupted/malformed responses, including truncated
 HTTP-200 JSON, use the same 30/60-second recovery window. Diagnostics retain the
 transport error code when available.
+If the ordinary attempts end with a Shugo discovery timeout, the runner waits
+four minutes before one final request with the same run token or page checkpoint.
+The Worker reports this timeout separately from malformed, unauthorized or
+empty responses.
 Malformed-response diagnostics include a bounded, redacted body summary and the
 Cloudflare Ray ID when present. Exhausted publication recovery retains the last
 complete dataset and the already prepared individual character caches.
@@ -152,9 +156,12 @@ Only the failed request is repeated; fetched item
 details and completed players remain available. Unavailable direct responses
 (HTTP 404 or missing official data) try Shugo's proxy of the same official JSON
 immediately, before retry delays. Unresolved proxy requests can retry after
-5/15 seconds, at most twice per request; mismatched identities are never
-accepted. HTTP-429 waits have a separate ten-minute allowance, so ordinary item
-retries cannot disable recovery for the rest of a large population. An 80-minute
+5/15 seconds. If a scheduled profile or equipment read still times out on the
+proxy, it gets one retry five minutes later. The runner renews its lease during
+this wait and retains completed builds and any successful parallel read.
+Character identity must match before the build can be used.
+HTTP-429 waits have a separate ten-minute allowance. Concurrent item requests
+share the charge for overlapping cooldown time on the same host. An 80-minute
 upstream deadline leaves room for cleanup within the 90-minute Actions job.
 Jobs renew their D1 lease during long waits and retain the last complete dataset
 on failure.
@@ -231,15 +238,16 @@ or HTTP/Cloudflare error code when available. Authentication secrets are redacte
 
 Each region/class job has a 90-minute timeout. CP runner jobs allow at most 320 API batches, covering separate upload/preparation checkpoints, up to 100 complete build uploads, bounded omissions and a final publication request. API calls have a one-minute timeout and bounded retries; another refresh's lease is polled for at most 30 minutes. The legacy/manual Worker enrichment path retains its fetch budget, and interactive analysis retains its continuation safeguards. An unresolved refresh never publishes a partial population.
 
-Temporary API server failures, including discovery exhaustion
-(`503 UPSTREAM_UNAVAILABLE`), retry after 30 and 60 seconds, then fail explicitly
-if recovery is exhausted. Workflow logs and authenticated refresh status retain
-the bounded, redacted explanation; successful builds are not fetched again.
+Temporary API server failures retry after 30 and 60 seconds. A Shugo discovery
+timeout gets the additional four-minute recovery window described above.
+Workflow logs and authenticated refresh status retain the redacted reason when
+recovery is exhausted.
 
 Shugo may retain corrupt duplicate lookup records. Daeva discards one only when
 a valid entry with the same official profile-image character key, region,
-server, name, class and faction is present. Its valid ID, CP and upstream rank
-remain unchanged. Bounded pagination fills the population with unique builds,
+server, name, class and faction is present. If needed, Daeva checks adjacent
+pages within the three-page scan for that evidence. The valid entry keeps its
+actual ID, CP and rank. Bounded pagination fills the population with unique builds,
 and `discoveryDuplicatesIgnored` records the count in source/status metadata.
 Unmatched malformed IDs still fail discovery; official profile IDs are checked
 when builds are fetched.

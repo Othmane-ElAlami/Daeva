@@ -8,8 +8,8 @@ export class ProviderError extends Error {
 }
 
 export class AllProvidersFailedError extends Error {
-  constructor(message) {
-    super(message);
+  constructor(message, options) {
+    super(message, options);
     this.name = "AllProvidersFailedError";
   }
 }

@@ -409,9 +409,11 @@ export async function POST(request) {
     });
   } catch (err) {
     const isUpstreamFailure = err.name === "AllProvidersFailedError";
+    const discoveryTimedOut = external && isUpstreamFailure && err.cause?.code === "TIMEOUT";
     const reason = failureMessage(err.message, env.ADMIN_SECRET);
     await updateRefresh(env.DB, analysisConfig, refreshToken, "failed", {
       error: reason,
+      ...(body.continuation ? { buildCount: body.continuation.processedCount } : {}),
     }).catch(() => {});
     return Response.json(
       {
@@ -420,6 +422,7 @@ export async function POST(request) {
         leaderboard,
         region,
         code: isUpstreamFailure ? "UPSTREAM_UNAVAILABLE" : "PREFETCH_FAILED",
+        ...(discoveryTimedOut ? { retryable: true } : {}),
         error: reason,
         durationMs: Date.now() - startTime,
       },

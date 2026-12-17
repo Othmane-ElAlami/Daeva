@@ -48,7 +48,13 @@ export function createScheduledJSON({
 
   async function enter(host) {
     if (!hosts.has(host))
-      hosts.set(host, { queue: Promise.resolve(), next: 0, cooldown: 0, interval: intervalMs });
+      hosts.set(host, {
+        queue: Promise.resolve(),
+        next: 0,
+        cooldown: 0,
+        rateLimitUntil: 0,
+        interval: intervalMs,
+      });
     const state = hosts.get(host);
     const previous = state.queue;
     let release;
@@ -59,7 +65,7 @@ export function createScheduledJSON({
     try {
       checkDeadline();
       if (state.blocked) throw state.blocked;
-      while (now() < Math.max(state.next, state.cooldown))
+      while (!state.blocked && now() < Math.max(state.next, state.cooldown))
         await pause(Math.max(state.next, state.cooldown));
       if (state.blocked) throw state.blocked;
       checkDeadline();
@@ -79,7 +85,7 @@ export function createScheduledJSON({
     logger,
     timeoutMs,
     validate = () => {},
-    { fallbackAvailable = false } = {}
+    { fallbackAvailable = false, retryProfileTimeout = false } = {}
   ) {
     checkDeadline();
     const host = new URL(url).host;
@@ -115,30 +121,49 @@ export function createScheduledJSON({
           error.status >= 500 ||
           (!error.status && error.retryable !== false);
         const attempts = limited ? 4 : 2;
+        // A failing profile read blocks the whole population. Give an
+        // exhausted proxy timeout one later attempt, retaining other reads.
+        // Item details and other failures keep their ordinary retry policy.
+        const recoveringProfile =
+          retryProfileTimeout && attempt === attempts && error.code === "UPSTREAM_TIMEOUT";
         const delay = Math.max(
           error.retryAfterMs || 0,
-          limited ? 30000 * 2 ** attempt : 5000 * 3 ** attempt
+          recoveringProfile ? 300000 : limited ? 30000 * 2 ** attempt : 5000 * 3 ** attempt
         );
+        const failedAt = now();
+        const retryAt = failedAt + delay;
+        // Several in-flight requests can see the same rate limit. Charge only
+        // the time this response adds to the host's existing 429 cooldown.
+        const extraRateLimitWait = limited
+          ? Math.max(0, retryAt - Math.max(failedAt, state.rateLimitUntil))
+          : 0;
+        const rateLimitBudgetExceeded = rateLimitWaitSpent + extraRateLimitWait > maxCooldownMs;
         // Retry-After on a gateway/service error applies to the host too,
         // including the last failed attempt. Queued requests share this pause.
-        if (limited || error.retryAfterMs > 0)
-          state.cooldown = Math.max(state.cooldown, now() + delay);
+        if (limited || recoveringProfile || error.retryAfterMs > 0)
+          state.cooldown = Math.max(state.cooldown, retryAt);
         if (
           !retryable ||
-          attempt >= attempts ||
-          (limited && rateLimitWaitSpent + delay > maxCooldownMs)
+          (attempt >= attempts && !recoveringProfile) ||
+          (limited && rateLimitBudgetExceeded)
         ) {
           error.retryExhausted = true;
-          if (limited) state.blocked = error;
+          if (limited) {
+            if (rateLimitBudgetExceeded) error.message += " (rate-limit wait budget exhausted)";
+            state.blocked = error;
+          }
           throw error;
         }
         // Ordinary per-request retries must not exhaust rate-limit recovery
         // for the remainder of a 2,500+ request population. They remain bounded
         // by two retries per request and the overall job deadline.
-        if (limited) rateLimitWaitSpent += delay;
+        if (limited) {
+          state.rateLimitUntil = Math.max(state.rateLimitUntil, retryAt);
+          rateLimitWaitSpent += extraRateLimitWait;
+        }
         metrics.retries++;
         onRetry({ host, error, delayMs: delay, attempt: attempt + 1 });
-        await pause(now() + delay);
+        await pause(retryAt);
       }
     }
   }

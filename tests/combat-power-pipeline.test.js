@@ -75,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.useRealTimers();
   db.sqlite.close();
 });
 
@@ -1284,6 +1285,134 @@ describe("official build enrichment, ranking and continuation", () => {
     expect((await getCachedPlayers(db, [players[0]])).get(characterKey(players[0])).fetchedAt).toBe(
       fetchedAt
     );
+  });
+  it("recovers from Shugo timeouts at startup, during enrichment and on the next page", async () => {
+    vi.useFakeTimers();
+    const outageMs = 6 * 60000;
+    const record = fixture("global");
+    const upstream = mockOfficialPipeline();
+    const discoveryStarts = [[], []];
+    const proxyStarts = [];
+    const aborted = (signal) =>
+      new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input, options) => {
+        let url = new URL(input);
+        if (url.pathname === "/api/leaderboard/combat-power") {
+          const page = Number(url.searchParams.get("page"));
+          const starts = discoveryStarts[page - 1];
+          starts.push(Date.now());
+          if (Date.now() - starts[0] >= outageMs)
+            return Response.json({
+              ...record,
+              page,
+              limit: 1,
+              entries: [record.entries[page - 1]],
+              total: 2,
+              totalPages: 2,
+              hasMore: page === 1,
+            });
+          // The last ordinary attempt gets headers but times out reading JSON.
+          if (starts.length === 3)
+            return {
+              ok: true,
+              headers: new Headers({ "Content-Type": "application/json" }),
+              json: () => aborted(options.signal),
+            };
+          return aborted(options.signal);
+        }
+        const proxy = url.pathname === "/api/proxy";
+        if (proxy) url = new URL(url.searchParams.get("url"));
+        if (
+          url.pathname.endsWith("/character/info") &&
+          url.searchParams.get("characterId") === record.entries[0].characterId
+        ) {
+          if (!proxy) return new Response("Missing", { status: 404 });
+          proxyStarts.push(Date.now());
+          if (Date.now() - proxyStarts[0] < outageMs) return aborted(options.signal);
+        }
+        return upstream(url.toString(), options);
+      })
+    );
+    await setPrefetchCache(
+      db,
+      "chanter",
+      "combat-power",
+      { sourceMeta: { total: 1 } },
+      [sampleBuild],
+      -1,
+      "Shugo Combat Power",
+      "GLOBAL"
+    );
+    const before = await getPrefetchCache(db, "chanter", "combat-power", true, "GLOBAL");
+    getRequestContext.mockReturnValue({
+      env: { DB: db, ADMIN_SECRET: "runner-test", LEADERBOARD_SOURCE_MODE: "combat-power" },
+    });
+    const tokens = [];
+    const heartbeats = [];
+    const pagingRequests = [];
+    const recovery = runCombatPowerPrefetch({
+      apiUrl: "http://localhost",
+      secret: "runner-test",
+      cls: "chanter",
+      region: "GLOBAL",
+      request: (url, init) => {
+        const body = JSON.parse(init.body);
+        if (body.runToken) tokens.push(body.runToken);
+        if (body.heartbeat) heartbeats.push(body.continuation.refreshToken);
+        if (
+          !body.heartbeat &&
+          body.continuation?.sourceMeta.hasMore &&
+          !body.continuation.players.length
+        )
+          pagingRequests.push(init.body);
+        return prefetchPOST(new Request(url, init));
+      },
+      log: () => {},
+    });
+    const completed = expect(recovery).resolves.toMatchObject({
+      complete: true,
+      buildCount: 2,
+      enrichedCount: 2,
+      unavailableCount: 0,
+    });
+    await vi.advanceTimersByTimeAsync(360000);
+    const retained = await getPrefetchCache(db, "chanter", "combat-power", true, "GLOBAL");
+    expect(retained.builds).toEqual(before.builds);
+    expect(retained.fetchedAt).toBe(before.fetchedAt);
+    expect(retained.data.refresh.error).toContain("timed out after 15000ms");
+    await vi.advanceTimersByTimeAsync(500000);
+    const stalledOnPageTwo = await getPrefetchCache(db, "chanter", "combat-power", true, "GLOBAL");
+    expect(stalledOnPageTwo.builds).toEqual(before.builds);
+    expect(stalledOnPageTwo.fetchedAt).toBe(before.fetchedAt);
+    expect(stalledOnPageTwo.data.refresh).toMatchObject({
+      buildCount: 1,
+      error: expect.stringContaining("Combat Power page 2 failed"),
+    });
+    await vi.advanceTimersByTimeAsync(400000);
+    await completed;
+    for (const starts of discoveryStarts)
+      expect(starts.map((time) => time - starts[0])).toEqual([0, 45000, 120000, 375000]);
+    expect(tokens).toEqual(Array(4).fill(tokens[0]));
+    expect(pagingRequests).toEqual(Array(4).fill(pagingRequests[0]));
+    expect(proxyStarts).toHaveLength(4);
+    expect(proxyStarts[3] - proxyStarts[0]).toBeGreaterThanOrEqual(outageMs);
+    expect(heartbeats.length).toBeGreaterThan(1);
+    expect(heartbeats.every((token) => token === tokens[0])).toBe(true);
+    expect(upstream.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      "/api/character/equipment",
+      "/api/character/info",
+      "/api/character/equipment/item",
+      "/api/character/equipment",
+      "/api/character/info",
+      "/api/character/equipment/item",
+    ]);
+    const published = await getPrefetchCache(db, "chanter", "combat-power", false, "GLOBAL");
+    expect(published.data.population).toMatchObject({ complete: true, preparedBy: "scheduled" });
+    expect(published.fetchedAt).toBeGreaterThan(before.fetchedAt);
   });
   it.each([
     "complete",
