@@ -208,9 +208,13 @@ one character at a time per job and two workers for interactive enrichment.
 The scheduled transport still spaces requests by 500 ms per host and coordinates
 HTTP-429 cooldowns across its item/profile workers. It preserves `Retry-After`
 (seconds or HTTP date), retries the failed request with bounded backoff, and
-retains successful item responses and the completed population prefix. A direct
-HTTP 404 or typed unavailable-data response tries Shugo's proxy immediately,
-before spending time on retries. The proxy carries the same official JSON and
+retains successful item responses and the completed population prefix. When both
+direct profile and equipment requests return 404, the region-specific official
+character search verifies the ranked ID within its original server and faction.
+Only a complete, scoped result can confirm the ID is missing. This avoids
+attempting item requests against stale proxy profile data. Other unavailable
+responses and inconclusive searches use Shugo's proxy before retry delays. The
+proxy carries the same official JSON and
 uses the same identity/data validation; unresolved proxy requests retain their
 5/15-second retries. Rate limits and hard transport failures keep their existing
 bounded handling. An actual mismatched profile ID is never accepted.

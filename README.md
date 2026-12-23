@@ -153,10 +153,13 @@ responses pause all workers using that host and honor `Retry-After`, with bounde
 An upstream `Retry-After` on a service/gateway error also pauses queued workers
 for that host; healthy requests to a different host can continue.
 Only the failed request is repeated; fetched item
-details and completed players remain available. Unavailable direct responses
-(HTTP 404 or missing official data) try Shugo's proxy of the same official JSON
-immediately, before retry delays. Unresolved proxy requests can retry after
-5/15 seconds. If a scheduled profile or equipment read still times out on the
+details and completed players remain available. Paired direct profile and
+equipment 404s trigger an official character search for the ranked ID on its
+original server and faction. A complete, scoped result confirming its absence
+lets prefetch continue to the next rank before requesting item details. Other
+unavailable responses and inconclusive searches fall back to Shugo's proxy of
+the same official JSON. Unresolved proxy requests can retry after 5/15 seconds.
+If a scheduled profile or equipment read still times out on the
 proxy, it gets one retry five minutes later. The runner renews its lease during
 this wait and retains completed builds and any successful parallel read.
 Character identity must match before the build can be used.

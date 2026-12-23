@@ -4,7 +4,7 @@ import {
   setCachedPlayer,
   setNormalizedCachedBuild,
 } from "./db.js";
-import { characterApiUrl, characterKey } from "./regions.js";
+import { characterApiUrl, characterKey, characterSearchUrl, validCharacterId } from "./regions.js";
 import { unavailableCode } from "./prefetch/unavailable.js";
 import {
   fetchJSON,
@@ -52,7 +52,7 @@ function canRetryItem(error) {
   );
 }
 
-async function officialJSON(
+function officialRequest(
   player,
   path,
   budget,
@@ -76,24 +76,80 @@ async function officialJSON(
     validate(data);
     return data;
   }
+  return {
+    direct: read(url, makeDirectHeaders(), { fallbackAvailable: true }),
+    async fallback(error) {
+      if (
+        error instanceof subrequestBudgetExhausted ||
+        ["LEASE_LOST", "PREFETCH_DEADLINE"].includes(error.code)
+      )
+        throw error;
+      // The fallback transports the same first-party JSON, never Shugo build HTML.
+      try {
+        return await read(proxyUrl(url), makeHeaders(`${baseUrl}/leaderboard`), {
+          unavailableFallback: !!unavailableCode(error),
+          retryProfileTimeout: (path === "equipment" || path === "info") && !terminalFailure(error),
+        });
+      } catch (fallbackError) {
+        if (fallbackError !== error) fallbackError.officialFailure = error;
+        throw fallbackError;
+      }
+    },
+  };
+}
+
+async function officialJSON(player, path, budget, extra, validate, requestJSON) {
+  const { direct, fallback } = officialRequest(player, path, budget, extra, validate, requestJSON);
+  return direct.catch(fallback);
+}
+
+async function verifyMissingProfile(player, budget, requestJSON) {
+  const url = characterSearchUrl(player);
+  if (!url) return;
+  let data;
   try {
-    return await read(url, makeDirectHeaders(), { fallbackAvailable: true });
+    data = await requestJSON(url, makeDirectHeaders(), "GET", null, budget, null, 15000);
   } catch (error) {
     if (
       error instanceof subrequestBudgetExhausted ||
       ["LEASE_LOST", "PREFETCH_DEADLINE"].includes(error.code)
     )
       throw error;
-    // The fallback transports the same first-party JSON, never Shugo build HTML.
-    try {
-      return await read(proxyUrl(url), makeHeaders(`${baseUrl}/leaderboard`), {
-        retryProfileTimeout: (path === "equipment" || path === "info") && !terminalFailure(error),
-      });
-    } catch (fallbackError) {
-      if (fallbackError !== error) fallbackError.officialFailure = error;
-      throw fallbackError;
-    }
+    // An unavailable search cannot establish that a character is missing.
+    return;
   }
+  const { list, pagination } = data || {};
+  // Only a complete, scoped result can corroborate the two official 404s.
+  if (
+    !Array.isArray(list) ||
+    pagination?.page !== 1 ||
+    pagination.endPage !== 1 ||
+    pagination.total !== list.length
+  )
+    return;
+  const params = new URL(url).searchParams;
+  let absent;
+  try {
+    absent = list.every((row) => {
+      if (
+        String(row?.serverId) !== params.get("serverId") ||
+        String(row.race) !== params.get("race") ||
+        (params.has("region") && row.region !== params.get("region")) ||
+        typeof row.characterId !== "string"
+      )
+        return false;
+      const id = decodeURIComponent(row.characterId);
+      return validCharacterId(id) && id !== player.characterId;
+    });
+  } catch {
+    return;
+  }
+  if (absent)
+    throw unavailable(
+      "Ranked character is no longer listed on its official server (profile and equipment returned HTTP 404).",
+      "PROFILE_NOT_FOUND",
+      false
+    );
 }
 
 function buildFromData(player, equipData, equipDetails, itemLevel, combatPower, fetchedAt) {
@@ -214,9 +270,9 @@ export async function fetchCharacterBuild(
   if (!refresh && isFreshBuild(cached))
     return { build: cached, warnings: [], cached: true, resumable: true };
   if (!budget.canAfford(3)) throw new subrequestBudgetExhausted(budget.used, budget.hardLimit);
-  const characterData = await Promise.allSettled([
-    officialJSON(player, "equipment", budget, {}, validateEquipment, requestJSON),
-    officialJSON(
+  const profileRequests = [
+    officialRequest(player, "equipment", budget, {}, validateEquipment, requestJSON),
+    officialRequest(
       player,
       "info",
       budget,
@@ -240,7 +296,27 @@ export async function fetchCharacterBuild(
       },
       requestJSON
     ),
-  ]);
+  ];
+  // Cached proxy profile/equipment responses can outlive the official identity.
+  // Verify a pair of direct 404s before contacting the proxy or loading items.
+  const directProfileReads = Promise.allSettled(profileRequests.map((request) => request.direct));
+  let verifiedMissing;
+  const characterData = await Promise.allSettled(
+    profileRequests.map(({ direct, fallback }) =>
+      direct.catch(async (error) => {
+        if (
+          error.status === 404 &&
+          (await directProfileReads).every(
+            (result) => result.status === "rejected" && result.reason.status === 404
+          )
+        ) {
+          verifiedMissing ??= verifyMissingProfile(player, budget, requestJSON);
+          await verifiedMissing;
+        }
+        return fallback(error);
+      })
+    )
+  );
   // Settle both requests before omitting a character or advancing its lease.
   // A fast profile failure must not leave equipment retries running after this
   // build returns, nor hide a simultaneous rate limit/authentication failure.

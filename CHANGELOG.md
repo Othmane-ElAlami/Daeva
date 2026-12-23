@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Check the official character search when both live profile and equipment requests return HTTP 404. Backfill confirmed missing ranked characters before stale proxy responses can trigger repeated item requests and exhaust rate limits.
 - Verify corrupt Combat Power duplicates across adjacent ranking pages before omitting them. Retry discovery timeouts from the pending page checkpoint and count overlapping upstream rate-limit cooldowns once per host.
 - Recover from short Shugo outages with one delayed retry after scheduled discovery or profile timeouts. Retain completed work, renew the active lease during profile recovery and publish only a complete population.
 - Let scheduled Combat Power prefetch continue past 25 unavailable profiles when enough complete builds have already been prepared. Backfill in rank order within a bounded allowance and retain the last complete dataset if the refresh fails.

@@ -1,5 +1,11 @@
 import { baseUrl, makeHeaders, subrequestBudgetExhausted } from "../../scraper-shared.js";
-import { normalizeRegion, normalizeFaction, globalSubregion, characterKey } from "../../regions.js";
+import {
+  normalizeRegion,
+  normalizeFaction,
+  globalSubregion,
+  characterKey,
+  validCharacterId,
+} from "../../regions.js";
 import { COMBAT_POWER, CP_SOURCE } from "../../discovery-config.js";
 import { ProviderError } from "./base.js";
 
@@ -22,7 +28,6 @@ function timestamp(value) {
   return value;
 }
 
-const validCharacterId = (id) => /^[A-Za-z0-9_+\/-]+={0,2}$/.test(id);
 const MAX_PAGES = 3;
 
 function officialProfileKey(player) {

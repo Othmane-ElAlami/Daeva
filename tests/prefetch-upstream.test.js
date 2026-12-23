@@ -308,7 +308,7 @@ describe("scheduled upstream transport", () => {
       ).rejects.toThrow("Unavailable");
       expect(request).toHaveBeenCalledOnce();
       expect(transport.wait).not.toHaveBeenCalled();
-      expect(transport.metrics).toEqual({ retries: 0, rateLimits: 0, transportFallbacks: 1 });
+      expect(transport.metrics).toEqual({ retries: 0, rateLimits: 0, transportFallbacks: 0 });
     }
   );
 

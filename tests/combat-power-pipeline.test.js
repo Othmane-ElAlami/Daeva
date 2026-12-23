@@ -575,6 +575,117 @@ describe("provider failures and historical populations", () => {
 });
 
 describe("official build enrichment, ranking and continuation", () => {
+  it.each([
+    ["KR", "https://api-search.plaync.com/aion2/search/v2/character"],
+    ["TW", "https://tw.ncsoft.com/aion2/api/search/character"],
+    ["GLOBAL", "https://api-search.plaync.com/aion2global/search/v2/character"],
+  ])(
+    "verifies a missing %s character before requesting stale proxy equipment",
+    async (region, searchUrl) => {
+      const [player] = parseCombatPowerResponse(fixture(region.toLowerCase()), {
+        ...config,
+        region,
+      }).rankings;
+      const fetch = vi.fn(async (input) => {
+        const url = new URL(input);
+        if (
+          url.pathname.endsWith("/character/info") ||
+          url.pathname.endsWith("/character/equipment")
+        )
+          return new Response("missing", { status: 404 });
+        expect(url.origin + url.pathname).toBe(searchUrl);
+        expect(url.searchParams.get("serverId")).toBe(String(player.serverId));
+        expect(url.searchParams.get("keyword")).toBe(player.characterName);
+        const race = player.faction === "elyos" ? 1 : 2;
+        expect(url.searchParams.get("race")).toBe(String(race));
+        if (region === "GLOBAL") {
+          expect(url.searchParams.get("region")).toBe(player.subRegion);
+          expect(url.searchParams.get("localeInfo")).toBe("en-US");
+        }
+        // The same name can now belong to a different character.
+        const list =
+          region === "KR"
+            ? []
+            : [
+                {
+                  characterId: "different%3D",
+                  serverId: player.serverId,
+                  race,
+                  region: player.subRegion,
+                },
+              ];
+        return Response.json({
+          list,
+          pagination: { page: 1, endPage: 1, total: list.length },
+        });
+      });
+      vi.stubGlobal("fetch", fetch);
+      let time = 0;
+      const transport = createScheduledJSON({
+        now: () => time,
+        wait: async (ms) => {
+          time += ms;
+        },
+      });
+      await expect(
+        fetchCharacterBuild(player, db, createBudget(), { requestJSON: transport.json })
+      ).rejects.toMatchObject({ code: "PROFILE_NOT_FOUND", retryable: false });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(transport.metrics.transportFallbacks).toBe(0);
+      expect(await getCachedPlayer(db, player.characterId, player.serverId, region)).toBeNull();
+    }
+  );
+
+  it.each(["present", "paginated", "wrong-server", "malformed", "unavailable"])(
+    "retains proxy recovery when the official character search is %s",
+    async (scenario) => {
+      const region = "KR";
+      const [ranked] = parseCombatPowerResponse(fixture("kr"), { ...config, region }).rankings;
+      const player = { ...ranked, characterId: "ranked+id/=" };
+      const equipment = fixture("kr-equipment");
+      equipment.equipment.equipmentList = equipment.equipment.equipmentList.slice(0, 1);
+      const [item] = equipment.equipment.equipmentList;
+      const info = fixture("kr-info");
+      info.profile.characterId = player.characterId;
+      const fetch = vi.fn(async (input) => {
+        let url = new URL(input);
+        if (url.hostname === "api-search.plaync.com") {
+          if (scenario === "unavailable") return new Response("outage", { status: 503 });
+          if (scenario === "malformed") return Response.json({});
+          const row = {
+            characterId: scenario === "present" ? encodeURIComponent(player.characterId) : "other",
+            serverId: scenario === "wrong-server" ? 2001 : player.serverId,
+            race: 2,
+          };
+          return Response.json({
+            list: [row],
+            pagination: {
+              page: 1,
+              endPage: scenario === "paginated" ? 2 : 1,
+              total: scenario === "paginated" ? 2 : 1,
+            },
+          });
+        }
+        const proxied = url.pathname === "/api/proxy";
+        if (proxied) url = new URL(url.searchParams.get("url"));
+        if (url.pathname.endsWith("/character/info"))
+          return proxied ? Response.json(info) : new Response("missing", { status: 404 });
+        if (url.pathname.endsWith("/character/equipment"))
+          return proxied ? Response.json(equipment) : new Response("missing", { status: 404 });
+        expect(url.pathname).toBe("/api/character/equipment/item");
+        return Response.json({ ...fixture("global-item"), id: item.id, name: item.name });
+      });
+      vi.stubGlobal("fetch", fetch);
+      const result = await fetchCharacterBuild(player, db, createBudget());
+      expect(result.warnings).toEqual([]);
+      expect(result.build).toMatchObject({ characterId: player.characterId, region });
+      expect(
+        fetch.mock.calls.filter(([url]) => new URL(url).pathname === "/api/proxy")
+      ).toHaveLength(2);
+      expect((await loadCachedBuild(db, player)).equipItems).toHaveLength(1);
+    }
+  );
+
   it.each(["timeout", "server-error"])(
     "stops unused slots after exhausted %s item recovery and preserves the last good build",
     async (failure) => {

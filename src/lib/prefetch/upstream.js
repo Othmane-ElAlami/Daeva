@@ -85,7 +85,7 @@ export function createScheduledJSON({
     logger,
     timeoutMs,
     validate = () => {},
-    { fallbackAvailable = false, retryProfileTimeout = false } = {}
+    { fallbackAvailable = false, unavailableFallback = false, retryProfileTimeout = false } = {}
   ) {
     checkDeadline();
     const host = new URL(url).host;
@@ -94,6 +94,7 @@ export function createScheduledJSON({
         throw new subrequestBudgetExhausted(budget.used, budget.hardLimit);
       const state = await enter(host);
       try {
+        if (attempt === 0 && unavailableFallback) metrics.transportFallbacks++;
         const data = await request(url, headers, method, body, budget, logger, timeoutMs);
         validate(data);
         return data;
@@ -104,10 +105,7 @@ export function createScheduledJSON({
         // Try the alternate transport before spending time retrying an
         // unavailable direct response. Both transports still validate the same
         // official payload; unresolved fallback requests retain bounded retries.
-        if (fallbackAvailable && unavailableCode(error)) {
-          metrics.transportFallbacks++;
-          throw error;
-        }
+        if (fallbackAvailable && unavailableCode(error)) throw error;
         if (error instanceof subrequestBudgetExhausted || error.retryable === false) throw error;
         const limited = error.status === 429;
         if (limited) {
