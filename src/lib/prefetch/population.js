@@ -1,6 +1,6 @@
 import { COMBAT_POWER, CP_SOURCE } from "../discovery-config.js";
 import { characterKey, matchesPlayerFilters } from "../regions.js";
-import { aggregate } from "../scraper-shared.js";
+import { aggregate, aggregateStigmaCombos } from "../scraper-shared.js";
 
 export const MAX_STALE_MS = 7 * 86400000;
 
@@ -98,7 +98,11 @@ export function cachedAnalysis(cached, config) {
   };
   const stats = {
     ...(builds.length === cached.builds.length && cached.data?.total === builds.length
-      ? cached.data
+      ? {
+          ...cached.data,
+          // Cached aggregates may have been computed with the old stigma limit.
+          equippedStigmaCombos: aggregateStigmaCombos(builds),
+        }
       : aggregate(builds)),
     sourceMeta,
     leaderboardType: COMBAT_POWER,

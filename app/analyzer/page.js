@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { discoveryConfig, COMBAT_POWER } from "@/lib/discovery-config";
 import { runAnalysis } from "@/lib/analysis-stream";
 import { characterKey } from "@/lib/regions";
+import { MAX_EQUIPPED_STIGMAS, aggregateStigmaCombos, topStigmas } from "@/lib/scraper-shared";
 import {
   resultLabel,
   leaderboardLabel,
@@ -129,7 +130,7 @@ function clientAggregate(builds) {
     arcanaSets: {},
     arcanaSetCombos: {},
     arcanaMainStats: {},
-    equippedStigmaCombos: {},
+    equippedStigmaCombos: aggregateStigmaCombos(builds),
     subStatsBySlot: {},
     itemsBySlot: {},
     theostoneUsage: {},
@@ -160,15 +161,6 @@ function clientAggregate(builds) {
       e.count++;
       e.maxLv = Math.max(e.maxLv, s.level);
       if (s.equipped) e.equippedCount++;
-    }
-    const topStigmas = [...b.stigmaSkills]
-      .sort((a, b) => b.level - a.level || a.name.localeCompare(b.name))
-      .slice(0, 5)
-      .map((s) => s.name)
-      .sort();
-    if (topStigmas.length > 0) {
-      const combo = topStigmas.join(" + ");
-      stats.equippedStigmaCombos[combo] = (stats.equippedStigmaCombos[combo] || 0) + 1;
     }
     for (const s of b.passiveSkills) {
       const e = (stats.passiveSkills[s.name] ||= {
@@ -1877,7 +1869,7 @@ export default function Home() {
                         entries: Object.entries(displayData.stats.stigmaSkills || {})
                           .filter(([, d]) => d.equippedCount > displayData.count / 2)
                           .sort((a, b) => b[1].avgLv - a[1].avgLv)
-                          .slice(0, 5),
+                          .slice(0, MAX_EQUIPPED_STIGMAS),
                       },
                     ].map((col, ci) => (
                       <div
@@ -3547,7 +3539,7 @@ export default function Home() {
             </p>
             {[
               ["Active skills", quickTemplate.activeSkills],
-              ["Stigma / specialty skills", quickTemplate.stigmaSkills],
+              ["Top stigmas", topStigmas(quickTemplate.stigmaSkills)],
               ["Passive skills", quickTemplate.passiveSkills],
             ].map(([label, skills]) => (
               <section key={label} style={{ marginTop: 18 }}>

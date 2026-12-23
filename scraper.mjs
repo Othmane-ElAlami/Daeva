@@ -15,6 +15,7 @@ import { getLeaderboard as fetchLeaderboardProviders } from "./src/lib/providers
 import { createCliLogger } from "./src/lib/logger.js";
 import {
   baseUrl,
+  MAX_EQUIPPED_STIGMAS,
   leaderboardTypes,
   classRankingIds,
   classes,
@@ -480,7 +481,7 @@ function formatReport(stats, config) {
 
   ln();
   ln("  Top Stigma Skills to level:");
-  for (const [name, d] of stigma.filter(([, d]) => d.avgLv > 0).slice(0, 5)) {
+  for (const [name, d] of stigma.filter(([, d]) => d.avgLv > 0).slice(0, MAX_EQUIPPED_STIGMAS)) {
     ln(
       `    ${d.equippedCount > t / 2 ? "★" : "•"} ${name} (avg ${d.avgLv}, ${percent(d.equippedCount, t)}% equip rate)`
     );

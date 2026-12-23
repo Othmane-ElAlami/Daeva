@@ -407,6 +407,37 @@ describe("CP cache identity and SQL behavior", () => {
       ]).size
     ).toBe(4);
   });
+  it("recomputes five-stigma combinations from a cached full build without fetching it again", async () => {
+    const stigmaSkills = ["A", "B", "C", "D", "E", "F", "G"].map((name, index) => ({
+      name,
+      level: 7 - index,
+      equipped: true,
+    }));
+    const build = { ...sampleBuild, stigmaSkills };
+    const saved = await setPrefetchCache(
+      db,
+      "chanter",
+      "combat-power",
+      {
+        ...aggregate([build]),
+        equippedStigmaCombos: { "A + B + C + D + E": 1 },
+        sourceMeta: { total: 1 },
+      },
+      [build],
+      60000,
+      "Shugo Combat Power",
+      "GLOBAL"
+    );
+    expect(saved).toMatchObject({ stored: true, complete: true });
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+
+    const done = (await events({ limit: 1 })).events.find((event) => event.type === "done");
+    expect(done.sourceMeta).toMatchObject({ source: "Cache", populationComplete: true });
+    expect(done.stats.equippedStigmaCombos).toEqual({ "A + B + C + D + E + F": 1 });
+    expect(done.builds[0].stigmaSkills).toEqual(stigmaSkills);
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it("never promotes older-than-seven-day full-build snapshots", async () => {
     await setPrefetchCache(
       db,
@@ -2339,6 +2370,7 @@ describe("official build enrichment, ranking and continuation", () => {
     expect(done.stats.total).toBe(2);
     expect(done.builds[0].activeSkills).toHaveLength(12);
     expect(done.builds[0].stigmaSkills).toHaveLength(13);
+    expect(Object.keys(done.stats.equippedStigmaCombos)[0].split(" + ")).toHaveLength(6);
     expect(done.builds[0].passiveSkills).toHaveLength(10);
     expect(done.builds[0].manastones).toHaveLength(4);
     expect(done.builds[0].combatPower).toBe(222360);

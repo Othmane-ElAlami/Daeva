@@ -1089,7 +1089,7 @@ describe("aggregate", () => {
     expect(stats.arcanaSetCombos["Pure Blood(6)"]).toBe(1);
   });
 
-  it("tracks equipped stigma combos (top 5 by level)", () => {
+  it("tracks stigma combos with fewer than six skills", () => {
     const builds = [
       makeBuild({
         stigmaSkills: [
@@ -1109,6 +1109,42 @@ describe("aggregate", () => {
     const stats = aggregate(builds);
     const combo = "A + B + C";
     expect(stats.equippedStigmaCombos[combo]).toBe(2);
+  });
+
+  it("tracks the top six stigmas by level and groups equivalent combos", () => {
+    const stigmaSkills = [
+      { name: "H", level: 2, equipped: true },
+      { name: "B", level: 6, equipped: true },
+      { name: "G", level: 1, equipped: true },
+      { name: "D", level: 4, equipped: true },
+      { name: "A", level: 7, equipped: true },
+      { name: "E", level: 3, equipped: true },
+      { name: "F", level: 2, equipped: false },
+      { name: "C", level: 5, equipped: true },
+    ];
+    const before = structuredClone(stigmaSkills);
+    const stats = aggregate([
+      makeBuild({ stigmaSkills }),
+      makeBuild({ stigmaSkills: [...stigmaSkills].reverse() }),
+    ]);
+    expect(stats.equippedStigmaCombos).toEqual({ "A + B + C + D + E + F": 2 });
+    expect(Object.keys(stats.stigmaSkills)).toHaveLength(8);
+    expect(stigmaSkills).toEqual(before);
+  });
+
+  it("does not fill remaining stigma slots with unequipped zero-level skills", () => {
+    const stats = aggregate([
+      makeBuild({
+        stigmaSkills: [
+          { name: "Leveled", level: 3, equipped: false },
+          { name: "Equipped", level: 0, equipped: true },
+          { name: "Unused", level: 0, equipped: false },
+        ],
+      }),
+      makeBuild({ stigmaSkills: [{ name: "Unused", level: 0, equipped: false }] }),
+    ]);
+    expect(stats.equippedStigmaCombos).toEqual({ "Equipped + Leveled": 1 });
+    expect(stats.stigmaSkills.Unused.count).toBe(2);
   });
 
   it("aggregates substats by slot", () => {

@@ -6,6 +6,7 @@
 // ── Constants ────────────────────────────────────────────────────────────────
 import { characterApiUrl } from "./regions.js";
 export const baseUrl = "https://shugo.gg";
+export const MAX_EQUIPPED_STIGMAS = 6;
 
 export const leaderboardTypes = {
   "combat-power": { label: "Combat Power" },
@@ -625,6 +626,26 @@ export function extractBuild(
   return build;
 }
 
+// The API's equip flags may be unreliable, so infer combos by skill level.
+export function topStigmas(skills) {
+  return skills
+    .filter((skill) => skill.level > 0 || skill.equipped)
+    .sort((a, b) => b.level - a.level || a.name.localeCompare(b.name))
+    .slice(0, MAX_EQUIPPED_STIGMAS);
+}
+
+export function aggregateStigmaCombos(builds) {
+  const combos = {};
+  for (const build of builds) {
+    const combo = topStigmas(build.stigmaSkills)
+      .map((skill) => skill.name)
+      .sort()
+      .join(" + ");
+    if (combo) combos[combo] = (combos[combo] || 0) + 1;
+  }
+  return combos;
+}
+
 // ── Aggregate Stats ──────────────────────────────────────────────────────────
 export function aggregate(builds) {
   const total = builds.length;
@@ -637,7 +658,7 @@ export function aggregate(builds) {
     arcanaSets: {},
     arcanaSetCombos: {},
     arcanaMainStats: {},
-    equippedStigmaCombos: {},
+    equippedStigmaCombos: aggregateStigmaCombos(builds),
     subStatsBySlot: {},
     itemsBySlot: {},
     theostoneUsage: {},
@@ -669,15 +690,6 @@ export function aggregate(builds) {
       e.count++;
       e.maxLv = Math.max(e.maxLv, s.level);
       if (s.equipped) e.equippedCount++;
-    }
-    const topStigmas = [...b.stigmaSkills]
-      .sort((a, b) => b.level - a.level || a.name.localeCompare(b.name))
-      .slice(0, 5)
-      .map((s) => s.name)
-      .sort();
-    if (topStigmas.length > 0) {
-      const combo = topStigmas.join(" + ");
-      stats.equippedStigmaCombos[combo] = (stats.equippedStigmaCombos[combo] || 0) + 1;
     }
     for (const s of b.passiveSkills) {
       const e = (stats.passiveSkills[s.name] ||= {
