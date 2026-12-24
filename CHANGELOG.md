@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- Support Brawler and its Fist weapon across Global, Korea and Taiwan, including class selection, character search and scheduled prefetch.
+
 ### Fixed
 
 - Check the official character search when both live profile and equipment requests return HTTP 404. Filter by class and check up to five pages so short names can be verified. Backfill confirmed missing ranked characters before stale proxy responses can trigger repeated item requests and exhaust rate limits.

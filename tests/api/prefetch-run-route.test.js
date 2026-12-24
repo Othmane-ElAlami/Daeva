@@ -165,11 +165,14 @@ describe("POST /api/prefetch/run — happy path", () => {
     }
   });
 
-  it("accepts any valid class and leaderboard combination", async () => {
-    const res = await POST(req({ cls: "chanter", leaderboard: "abyss" }));
-    expect(res.status).toBe(200);
-    expect((await res.json()).class).toBe("chanter");
-  });
+  it.each(["chanter", "brawler"])(
+    "accepts a valid %s class and leaderboard combination",
+    async (cls) => {
+      const res = await POST(req({ cls, leaderboard: "abyss" }));
+      expect(res.status).toBe(200);
+      expect((await res.json()).class).toBe(cls);
+    }
+  );
 });
 
 describe("POST /api/prefetch/run — edge cases", () => {

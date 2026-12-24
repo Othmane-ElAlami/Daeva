@@ -81,7 +81,10 @@ describe("GET /api/prefetch/status — response shape", () => {
   it("counts only CP region/class populations in temporary mode", async () => {
     vi.stubEnv("LEADERBOARD_SOURCE_MODE", "combat-power");
     const body = await (await GET(statusRequest())).json();
-    expect(body.totalCombinations).toBe(24);
+    expect(body.totalCombinations).toBe(27);
+    expect(
+      body.populations.filter((entry) => entry.class === "brawler").map((entry) => entry.region)
+    ).toEqual(["GLOBAL", "KR", "TW"]);
     expect(body.cachedCombinations).toBe(0);
     expect(body.retainedOtherPopulations).toBe(2);
   });
@@ -99,11 +102,11 @@ describe("GET /api/prefetch/status — response shape", () => {
     expect(Array.isArray(body.entries)).toBe(true);
   });
 
-  it("totalCombinations equals classes × leaderboard types (56)", async () => {
+  it("totalCombinations equals classes × leaderboard types (63)", async () => {
     const res = await GET(statusRequest());
     const body = await res.json();
-    // 8 classes × 7 leaderboard types = 56
-    expect(body.totalCombinations).toBe(56);
+    // 9 classes × 7 leaderboard types = 63
+    expect(body.totalCombinations).toBe(63);
   });
 
   it("counts fresh and stale entries correctly", async () => {
@@ -117,7 +120,7 @@ describe("GET /api/prefetch/status — response shape", () => {
   it("coveragePercent = cached / total × 100", async () => {
     const res = await GET(statusRequest());
     const body = await res.json();
-    expect(body.coveragePercent).toBeCloseTo((2 / 56) * 100, 0);
+    expect(body.coveragePercent).toBe(3.2);
   });
 
   it("returns Cache-Control: no-store header", async () => {

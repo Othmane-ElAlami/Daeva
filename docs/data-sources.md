@@ -110,9 +110,14 @@ Global, Korea and Taiwan are supported end to end. Global uses
 `region=nae|naw|eu|la|as`. Korea uses that host with `lang=en` and no Global
 subregion. Taiwan uses `https://tw.ncsoft.com/aion2/api/character/*?lang=en`.
 Each region's info, equipment and actual item-detail requests were verified
-against public characters. The eight existing supported classes are Gladiator,
-Templar, Ranger, Assassin, Spiritmaster, Sorcerer, Cleric and Chanter. Additional
-upstream classes are outside this change.
+against public characters. The nine supported classes are Gladiator, Templar,
+Ranger, Assassin, Spiritmaster, Sorcerer, Cleric, Chanter and Brawler. Brawler's
+official class ID is 12 (internal name `Fighter`), and its character search PC
+IDs are 45–48. [Official class catalog](https://aion2.plaync.com/en-us/api/gameinfo/classes?lang=en-US&region=nae)
+and [PC data](https://aion2.plaync.com/en-us/api/gameinfo/pcdata?lang=en-US&region=nae).
+
+Brawler's Fist weapon uses `MainHand` and is grouped under Main Hand with its item
+substats and stones, including item detail categories such as `Fist(Extend)`.
 
 Character builds prefer direct official JSON. Only failed direct requests use
 Shugo's proxy for that same official URL. Item-specific requests preserve arcana
@@ -143,8 +148,8 @@ upstream CP freshness. Historical aggregates retain their original mode and
 timestamp; they provide no player-level Quick Build.
 
 Scheduled CP prefetch runs every six hours at 03:17, 09:17, 15:17 and 21:17 UTC,
-with one query per region/class (24 populations). A top-100 unfiltered region
-response cannot supply the top 100 of each of eight classes. Region/class jobs
+with one query per region/class (27 populations). A top-100 unfiltered region
+response cannot supply the top 100 of each of nine classes. Region/class jobs
 run with at most three active jobs. Discovery is reused across
 authenticated continuation requests. Only completed jobs publish the full
 snapshot. An explicit completeness record in the existing `data` JSON includes
@@ -251,7 +256,7 @@ A refresh lease in that same row coordinates cold interactive requests and
 scheduled jobs, expires after ten minutes without a renewed continuation, and
 never changes the last usable build snapshot or its freshness. Waiting browser
 requests retry for up to ten minutes instead of duplicating enrichment.
-Admin status lists all 24 populations and reports completeness, freshness,
+Admin status lists all 27 populations and reports completeness, freshness,
 expiry, nominal next scheduled run, failed attempts and expired leases. It omits
 lease tokens and credentials. Upstream 503s and empty/malformed/incomplete final
 responses now fail the workflow; only an explicit disabled-prefetch response

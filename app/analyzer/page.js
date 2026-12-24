@@ -31,17 +31,6 @@ import {
   Terminal,
 } from "lucide-react";
 
-const CLASSES = [
-  "chanter",
-  "cleric",
-  "sorcerer",
-  "spiritmaster",
-  "assassin",
-  "ranger",
-  "templar",
-  "gladiator",
-];
-
 const LEADERBOARDS = [
   { id: "combat-power", label: "Combat Power" },
   { id: "nightmare", label: "Nightmare" },
@@ -642,7 +631,7 @@ export default function Home() {
                   onChange={(e) => setFormData({ ...forma, cls: e.target.value })}
                   className="appearance-none"
                 >
-                  {CLASSES.map((c) => (
+                  {[...discovery.classes].reverse().map((c) => (
                     <option key={c} value={c}>
                       {c.charAt(0).toUpperCase() + c.slice(1)}
                     </option>

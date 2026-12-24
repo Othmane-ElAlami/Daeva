@@ -78,6 +78,18 @@ describe("prefetch configuration startup", () => {
     expect(result.sourceMode).toBe("mode-specific");
     expect(result.leaderboards.some(({ id }) => id === "nightmare")).toBe(true);
   });
+  it.each(["GLOBAL", "KR", "TW"])(
+    "accepts Brawler in the %s prefetch configuration",
+    async (region) => {
+      const result = await loadPrefetchConfig({
+        ...options,
+        cls: "brawler",
+        region,
+        request: async () => Response.json(config),
+      });
+      expect(result.classes).toContain("brawler");
+    }
+  );
   it("honors Retry-After without starting a refresh during configuration recovery", async () => {
     const request = vi
       .fn()

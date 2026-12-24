@@ -59,26 +59,18 @@ describe("Constants", () => {
     }
   });
 
-  it("classRankingIds has all 8 classes with correct IDs (2-9)", () => {
-    const expectedClasses = [
-      "gladiator",
-      "templar",
-      "ranger",
-      "assassin",
-      "spiritmaster",
-      "sorcerer",
-      "cleric",
-      "chanter",
-    ];
-    expect(Object.keys(classRankingIds)).toHaveLength(8);
-    for (const cls of expectedClasses) {
-      expect(classRankingIds[cls]).toBeDefined();
-      expect(classRankingIds[cls]).toBeGreaterThanOrEqual(2);
-      expect(classRankingIds[cls]).toBeLessThanOrEqual(9);
-    }
-    // Verify no duplicate IDs
-    const ids = Object.values(classRankingIds);
-    expect(new Set(ids).size).toBe(ids.length);
+  it("classRankingIds matches the official IDs for all nine classes", () => {
+    expect(classRankingIds).toEqual({
+      gladiator: 2,
+      templar: 3,
+      ranger: 4,
+      assassin: 5,
+      spiritmaster: 6,
+      sorcerer: 7,
+      cleric: 8,
+      chanter: 9,
+      brawler: 12,
+    });
   });
 
   it("classes array matches classRankingIds keys", () => {

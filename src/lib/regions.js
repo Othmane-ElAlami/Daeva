@@ -39,6 +39,7 @@ const characterSearchClassIds = {
   sorcerer: [25, 26, 27, 28],
   cleric: [29, 30, 31, 32],
   chanter: [33, 34, 35, 36],
+  brawler: [45, 46, 47, 48],
 };
 
 export function normalizeRegion(value) {

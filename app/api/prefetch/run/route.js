@@ -5,7 +5,7 @@
 // upstream APIs and stores the aggregated result in the D1 prefetch_cache.
 //
 // This endpoint is called by a GitHub Actions cron workflow every six hours,
-// once per supported region/class in CP mode (24 jobs). It can also be triggered
+// once per supported region/class in CP mode. It can also be triggered
 // manually for testing or cache warming.
 //
 // Authentication: Bearer token (ADMIN_SECRET) required.

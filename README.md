@@ -111,7 +111,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ## Background Prefetching
 
-A GitHub Actions workflow calls the authenticated `POST /api/prefetch/run` endpoint every six hours (03:17, 09:17, 15:17 and 21:17 UTC). It runs 8 classes × 3 supported regions, using direct upstream class filtering. A region-wide top 100 cannot supply the top 100 of each class, so those queries are intentionally distinct.
+A GitHub Actions workflow calls the authenticated `POST /api/prefetch/run` endpoint every six hours (03:17, 09:17, 15:17 and 21:17 UTC). It runs 9 classes × 3 supported regions, using direct upstream class filtering. A region-wide top 100 cannot supply the top 100 of each class, so those queries are intentionally distinct.
 
 Startup validates the complete discovery configuration before starting a refresh.
 Interrupted responses, including truncated HTTP-200 JSON, are retried up to twice.
@@ -206,7 +206,7 @@ requests and scheduled refreshes coordinate using a lease in the existing D1
 cache row. Other users wait for the shared result instead of starting duplicate
 enrichment. No extra cache table or migration is required.
 
-The authenticated `GET /api/prefetch/status` reports all 24 populations, build and
+The authenticated `GET /api/prefetch/status` reports all 27 populations, build and
 target counts, completeness, last success/attempt, expiry, nominal next scheduled
 run and failures. Coverage counts complete populations, not small samples.
 The workflow verifies successful JSON and explicit completion; upstream 503s,

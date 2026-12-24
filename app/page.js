@@ -5,6 +5,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { ArrowRight, Menu, X, Zap, BarChart3, Target } from "lucide-react";
 import { APP_VERSION } from "@/lib/release";
+import { classes } from "@/lib/scraper-shared";
 
 /* ═══════════════════════════════════════════
    DATA
@@ -14,7 +15,7 @@ const SCRAMBLE_GLYPHS = "αβγδεζηθλμξπστφχψωᚠᚢᚦᚨᚱᚲ�
 
 const STATS = [
   { value: 42, label: "Servers Tracked", suffix: "" },
-  { value: 8, label: "Classes Analyzed", suffix: "" },
+  { value: classes.length, label: "Classes Analyzed", suffix: "" },
   { value: 6, label: "Leaderboard Types", suffix: "" },
   { value: 2, label: "Regions Supported", suffix: "" },
 ];

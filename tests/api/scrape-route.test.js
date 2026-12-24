@@ -488,6 +488,7 @@ describe("POST /api/scrape input validation", () => {
       "sorcerer",
       "cleric",
       "chanter",
+      "brawler",
     ];
 
     for (const cls of validClasses) {

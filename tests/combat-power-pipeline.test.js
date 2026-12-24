@@ -39,6 +39,7 @@ import {
   quickBuild,
   sourceHealthText,
   stigmaUsagePercent,
+  groupEquipmentSlots,
 } from "../src/lib/analyzer-presentation.js";
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: vi.fn() }));
@@ -2560,6 +2561,108 @@ describe("official build enrichment, ranking and continuation", () => {
     expect(fetch.mock.calls.filter(([url]) => url.includes("shugo.gg"))).toHaveLength(1);
     expect(resultLabel(done.leaderboardType)).toBe("Top Combat Power Builds");
   });
+  it.each(["GLOBAL", "KR", "TW"])(
+    "analyzes and caches Brawler builds with Fist weapons in %s",
+    async (region) => {
+      const ranking = fixture(region.toLowerCase());
+      ranking.entries = [{ ...ranking.entries[0], name: "Sample Brawler", className: "Brawler" }];
+      ranking.total = 1;
+      ranking.totalPages = 1;
+      ranking.hasMore = false;
+
+      const fist = {
+        id: 110920024,
+        name: "Splendent Horned Dragon Lord Fist",
+        slotPos: 1,
+        slotPosName: "MainHand",
+        grade: "Epic",
+        enchantLevel: 20,
+      };
+      const guard = {
+        id: 115020024,
+        name: "Splendent Horned Dragon Lord Guard",
+        slotPos: 2,
+        slotPosName: "SubHand",
+        grade: "Epic",
+        enchantLevel: 20,
+      };
+      const equipment = {
+        equipment: { equipmentList: [fist, guard] },
+        skill: {
+          skillList: [
+            { name: "Exploding Fist", category: "Active", skillLevel: 20, equip: 1 },
+            { name: "Ferocity", category: "Dp", skillLevel: 15, equip: 1 },
+            { name: "Dominance", category: "Passive", skillLevel: 10, equip: 0 },
+          ],
+        },
+      };
+      const info = fixture(`${region.toLowerCase()}-info`);
+      info.profile.className = "Brawler";
+      info.profile.characterName = ranking.entries[0].name;
+      info.profile.pcId = ranking.entries[0].faction === "elyos" ? 45 : 47;
+      const weaponDetail = {
+        ...fist,
+        categoryName: "Fist(Extend)",
+        level: 126,
+        subStats: [{ name: "Weapon Damage Boost", value: "11.6%" }],
+        godStoneStat: [{ name: "Theostone: Vidar's Dignity", grade: "Legend" }],
+        magicStoneStat: [{ name: "Attack", value: "+5", grade: "Legend" }],
+      };
+      const fetch = vi.fn(async (input) => {
+        const url = new URL(input);
+        if (url.pathname === "/api/leaderboard/combat-power") {
+          expect(url.searchParams.get("class")).toBe("Brawler");
+          expect(url.searchParams.get("region")).toBe(region);
+          return Response.json(ranking);
+        }
+        if (url.pathname.endsWith("/character/equipment")) return Response.json(equipment);
+        if (url.pathname.endsWith("/character/info")) return Response.json(info);
+        if (url.pathname.endsWith("/character/equipment/item")) {
+          const id = Number(url.searchParams.get("id"));
+          if (id === fist.id) return Response.json(weaponDetail);
+          if (id === guard.id)
+            return Response.json({ ...guard, categoryName: "Guard", level: 126 });
+        }
+        throw new Error(`Unexpected upstream: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetch);
+
+      const result = await events({ cls: "brawler", region, limit: 1 });
+      expect(result.response.status).toBe(200);
+      const done = result.events.find((event) => event.type === "done");
+      expect(done.count).toBe(1);
+      expect(done.builds[0]).toMatchObject({
+        class: "brawler",
+        region,
+        equipItems: [
+          { categoryName: "Main Hand", itemName: fist.name, itemLevel: 126 },
+          { categoryName: "Guard", itemName: guard.name, itemLevel: 126 },
+        ],
+        theostones: [{ name: "Theostone: Vidar's Dignity", slot: "Main Hand" }],
+        manastones: [{ name: "Attack", value: "+5", slot: "Main Hand" }],
+      });
+      expect(done.stats.stigmaSkills.Ferocity.equippedCount).toBe(1);
+      expect(done.stats.itemsBySlot["Main Hand"][fist.name].count).toBe(1);
+      expect(done.stats.subStatsBySlot["Main Hand"]["Weapon Damage Boost"].values).toEqual([
+        "11.6%",
+      ]);
+      expect(groupEquipmentSlots(done.stats.itemsBySlot)[0].slots.map(([slot]) => slot)).toEqual([
+        "Main Hand",
+        "Guard",
+      ]);
+      expect(groupEquipmentSlots(done.stats.subStatsBySlot, "substats")[0].label).toBe(
+        "Weapons & Guard"
+      );
+      expect(quickBuild(done.stats, done.builds)).toBe(done.builds[0]);
+
+      fetch.mockClear();
+      const cached = await analyze({ ...config, cls: "brawler", region, limit: 1 }, { db });
+      expect(cached.sourceMeta).toMatchObject({ source: "Cache", populationComplete: true });
+      expect(cached.builds[0].equipItems).toEqual(done.builds[0].equipItems);
+      expect(cached.stats.subStatsBySlot).toEqual(done.stats.subStatsBySlot);
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
   it("does not let a cached lower-ranked character replace a higher-ranked live build", async () => {
     await setCachedPlayer(
       db,
@@ -2785,7 +2888,7 @@ describe("prefetched populations and refresh safety", () => {
         complete: true,
       }),
     ]);
-    expect(status.populations).toHaveLength(24);
+    expect(status.populations).toHaveLength(27);
     expect(JSON.stringify(status)).not.toContain("prefetch-tests");
     expect(JSON.stringify(status)).not.toContain("owner");
   });

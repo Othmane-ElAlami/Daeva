@@ -5,7 +5,7 @@ import {
   getLeaderboard,
   ShugoCombatPowerError,
 } from "../src/lib/providers/leaderboard/shugo-combat-power.js";
-import { characterApiUrl, normalizeRegion } from "../src/lib/regions.js";
+import { characterApiUrl, characterSearchUrl, normalizeRegion } from "../src/lib/regions.js";
 import { createBudget, subrequestBudgetExhausted } from "../src/lib/scraper-shared.js";
 import { getLeaderboard as selectProvider } from "../src/lib/providers/leaderboard/index.js";
 import { fetchCharacterBuild } from "../src/lib/character-builds.js";
@@ -344,5 +344,21 @@ describe("region-specific official character URLs", () => {
     );
     expect(kr.searchParams.get("lang")).toBe("en");
     expect(kr.searchParams.has("region")).toBe(false);
+  });
+  it.each([
+    ["GLOBAL", 1301],
+    ["KR", 1001],
+    ["TW", 1001],
+  ])("searches all four official Brawler character variants in %s", (region, serverId) => {
+    const url = new URL(
+      characterSearchUrl({
+        region,
+        serverId,
+        class: "brawler",
+        characterName: "Brawler",
+        faction: "elyos",
+      })
+    );
+    expect(url.searchParams.get("pcId")).toBe("45,46,47,48");
   });
 });

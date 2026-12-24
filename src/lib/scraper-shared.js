@@ -28,6 +28,7 @@ export const classRankingIds = {
   sorcerer: 7,
   cleric: 8,
   chanter: 9,
+  brawler: 12,
 };
 
 export const classes = Object.keys(classRankingIds);
