@@ -596,6 +596,7 @@ describe("official build enrichment, ranking and continuation", () => {
         expect(url.origin + url.pathname).toBe(searchUrl);
         expect(url.searchParams.get("serverId")).toBe(String(player.serverId));
         expect(url.searchParams.get("keyword")).toBe(player.characterName);
+        expect(url.searchParams.get("pcId")).toBe("33,34,35,36");
         const race = player.faction === "elyos" ? 1 : 2;
         expect(url.searchParams.get("race")).toBe(String(race));
         if (region === "GLOBAL") {
@@ -611,12 +612,13 @@ describe("official build enrichment, ranking and continuation", () => {
                   characterId: "different%3D",
                   serverId: player.serverId,
                   race,
+                  pcId: 34,
                   region: player.subRegion,
                 },
               ];
         return Response.json({
           list,
-          pagination: { page: 1, endPage: 1, total: list.length },
+          pagination: { page: 1, size: 100, endPage: 1, total: list.length },
         });
       });
       vi.stubGlobal("fetch", fetch);
@@ -636,8 +638,8 @@ describe("official build enrichment, ranking and continuation", () => {
     }
   );
 
-  it.each(["present", "paginated", "wrong-server", "malformed", "unavailable"])(
-    "retains proxy recovery when the official character search is %s",
+  it.each(["present", "too many pages", "wrong server", "wrong class", "malformed", "unavailable"])(
+    "retains proxy recovery when the official character search returns %s",
     async (scenario) => {
       const region = "KR";
       const [ranked] = parseCombatPowerResponse(fixture("kr"), { ...config, region }).rankings;
@@ -654,15 +656,23 @@ describe("official build enrichment, ranking and continuation", () => {
           if (scenario === "malformed") return Response.json({});
           const row = {
             characterId: scenario === "present" ? encodeURIComponent(player.characterId) : "other",
-            serverId: scenario === "wrong-server" ? 2001 : player.serverId,
+            serverId: scenario === "wrong server" ? 2001 : player.serverId,
             race: 2,
+            pcId: scenario === "wrong class" ? 25 : 36,
           };
+          const tooManyPages = scenario === "too many pages";
           return Response.json({
-            list: [row],
+            list: tooManyPages
+              ? Array.from({ length: 100 }, (_, index) => ({
+                  ...row,
+                  characterId: `other-${index}`,
+                }))
+              : [row],
             pagination: {
               page: 1,
-              endPage: scenario === "paginated" ? 2 : 1,
-              total: scenario === "paginated" ? 2 : 1,
+              size: 100,
+              endPage: tooManyPages ? 6 : 1,
+              total: tooManyPages ? 501 : 1,
             },
           });
         }
@@ -683,6 +693,66 @@ describe("official build enrichment, ranking and continuation", () => {
         fetch.mock.calls.filter(([url]) => new URL(url).pathname === "/api/proxy")
       ).toHaveLength(2);
       expect((await loadCachedBuild(db, player)).equipItems).toHaveLength(1);
+    }
+  );
+
+  it.each(["missing", "present", "unstable"])(
+    "checks later search pages before omitting a %s Korean character",
+    async (scenario) => {
+      const [ranked] = parseCombatPowerResponse(fixture("kr"), {
+        ...config,
+        region: "KR",
+      }).rankings;
+      const player = { ...ranked, characterName: "고", characterId: "ranked+id/=" };
+      const equipment = fixture("kr-equipment");
+      equipment.equipment.equipmentList = equipment.equipment.equipmentList.slice(0, 1);
+      const [item] = equipment.equipment.equipmentList;
+      const info = fixture("kr-info");
+      info.profile.characterId = player.characterId;
+      const pages = [];
+      const fetch = vi.fn(async (input) => {
+        let url = new URL(input);
+        if (url.hostname === "api-search.plaync.com") {
+          const page = Number(url.searchParams.get("page"));
+          pages.push(page);
+          const row = { serverId: player.serverId, race: 2, pcId: 36 };
+          const list =
+            page === 1
+              ? Array.from({ length: 100 }, (_, index) => ({
+                  ...row,
+                  characterId: `other-${index}`,
+                }))
+              : [
+                  {
+                    ...row,
+                    characterId:
+                      scenario === "present" ? encodeURIComponent(player.characterId) : "other-100",
+                  },
+                ];
+          const total = scenario === "unstable" && page === 2 ? 102 : 101;
+          return Response.json({ list, pagination: { page, size: 100, total, endPage: 2 } });
+        }
+        const proxied = url.pathname === "/api/proxy";
+        if (proxied) url = new URL(url.searchParams.get("url"));
+        if (url.pathname.endsWith("/character/info"))
+          return proxied ? Response.json(info) : new Response("missing", { status: 404 });
+        if (url.pathname.endsWith("/character/equipment"))
+          return proxied ? Response.json(equipment) : new Response("missing", { status: 404 });
+        expect(url.pathname).toBe("/api/character/equipment/item");
+        return Response.json({ ...fixture("global-item"), id: item.id, name: item.name });
+      });
+      vi.stubGlobal("fetch", fetch);
+      const result = fetchCharacterBuild(player, db, createBudget());
+      if (scenario === "missing") {
+        await expect(result).rejects.toMatchObject({ code: "PROFILE_NOT_FOUND", retryable: false });
+        expect(fetch).toHaveBeenCalledTimes(4);
+      } else {
+        await expect(result).resolves.toMatchObject({
+          warnings: [],
+          build: { characterId: player.characterId },
+        });
+      }
+      expect(pages).toEqual([1, 2]);
     }
   );
 

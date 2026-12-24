@@ -29,6 +29,18 @@ export const globalSubregions = {
   5: { id: "as", label: "Asia" },
 };
 
+// Official character search uses PC IDs for each class's character variants.
+const characterSearchClassIds = {
+  gladiator: [2, 5, 6, 7, 8],
+  templar: [3, 9, 10, 11, 12],
+  ranger: [4, 13, 14, 15, 16],
+  assassin: [17, 18, 19, 20],
+  spiritmaster: [21, 22, 23, 24],
+  sorcerer: [25, 26, 27, 28],
+  cleric: [29, 30, 31, 32],
+  chanter: [33, 34, 35, 36],
+};
+
 export function normalizeRegion(value) {
   const region = String(value || "").toUpperCase();
   const aliases = { KOREA: "KR", TAIWAN: "TW", GLOBAL: "GLOBAL" };
@@ -90,6 +102,8 @@ export function characterSearchUrl(player) {
     page: "1",
     size: "100",
   });
+  if (Object.hasOwn(characterSearchClassIds, player.class))
+    params.set("pcId", characterSearchClassIds[player.class].join(","));
   if (region === "GLOBAL") {
     const subregion = globalSubregion(player.serverId);
     if (!subregion) return null;

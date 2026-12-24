@@ -22,6 +22,7 @@ import {
 } from "./scraper-shared.js";
 
 export const BUILD_FRESH_MS = 6 * 60 * 60 * 1000;
+const MAX_PROFILE_SEARCH_PAGES = 5;
 
 function unavailable(message, code, retryable = true) {
   const error = new Error(message);
@@ -106,50 +107,62 @@ async function officialJSON(player, path, budget, extra, validate, requestJSON) 
 async function verifyMissingProfile(player, budget, requestJSON) {
   const url = characterSearchUrl(player);
   if (!url) return;
-  let data;
+  const search = new URL(url);
+  const params = search.searchParams;
+  const pageSize = Number(params.get("size"));
+  const classIds = params.get("pcId")?.split(",");
+  const seen = new Set();
+  let expectedTotal;
+  let lastPage = 1;
   try {
-    data = await requestJSON(url, makeDirectHeaders(), "GET", null, budget, null, 15000);
+    const headers = makeDirectHeaders();
+    for (let page = 1; page <= lastPage; page++) {
+      params.set("page", String(page));
+      const { list, pagination } =
+        (await requestJSON(search.href, headers, "GET", null, budget, null, 15000)) || {};
+      const total = pagination?.total;
+      // Check every page before concluding that the ranked character is absent.
+      if (!Number.isSafeInteger(total) || total < 0 || total > pageSize * MAX_PROFILE_SEARCH_PAGES)
+        return;
+      expectedTotal ??= total;
+      lastPage = Math.max(1, Math.ceil(total / pageSize));
+      if (
+        total !== expectedTotal ||
+        pagination.page !== page ||
+        pagination.size !== pageSize ||
+        pagination.endPage !== lastPage ||
+        !Array.isArray(list) ||
+        list.length !== Math.min(pageSize, total - (page - 1) * pageSize)
+      )
+        return;
+      for (const row of list) {
+        if (
+          String(row?.serverId) !== params.get("serverId") ||
+          String(row.race) !== params.get("race") ||
+          (params.has("region") && row.region !== params.get("region")) ||
+          (classIds && !classIds.includes(String(row.pcId))) ||
+          typeof row.characterId !== "string"
+        )
+          return;
+        const id = decodeURIComponent(row.characterId);
+        if (!validCharacterId(id) || id === player.characterId || seen.has(id)) return;
+        seen.add(id);
+      }
+    }
   } catch (error) {
     if (
       error instanceof subrequestBudgetExhausted ||
       ["LEASE_LOST", "PREFETCH_DEADLINE"].includes(error.code)
     )
       throw error;
-    // An unavailable search cannot establish that a character is missing.
+    // A failed search or a malformed ID leaves the result inconclusive.
     return;
   }
-  const { list, pagination } = data || {};
-  // Only a complete, scoped result can corroborate the two official 404s.
-  if (
-    !Array.isArray(list) ||
-    pagination?.page !== 1 ||
-    pagination.endPage !== 1 ||
-    pagination.total !== list.length
-  )
-    return;
-  const params = new URL(url).searchParams;
-  let absent;
-  try {
-    absent = list.every((row) => {
-      if (
-        String(row?.serverId) !== params.get("serverId") ||
-        String(row.race) !== params.get("race") ||
-        (params.has("region") && row.region !== params.get("region")) ||
-        typeof row.characterId !== "string"
-      )
-        return false;
-      const id = decodeURIComponent(row.characterId);
-      return validCharacterId(id) && id !== player.characterId;
-    });
-  } catch {
-    return;
-  }
-  if (absent)
-    throw unavailable(
-      "Ranked character is no longer listed on its official server (profile and equipment returned HTTP 404).",
-      "PROFILE_NOT_FOUND",
-      false
-    );
+  throw unavailable(
+    "Ranked character is no longer listed on its official server (profile and equipment returned HTTP 404).",
+    "PROFILE_NOT_FOUND",
+    false
+  );
 }
 
 function buildFromData(player, equipData, equipDetails, itemLevel, combatPower, fetchedAt) {

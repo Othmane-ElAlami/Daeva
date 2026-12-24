@@ -210,8 +210,9 @@ HTTP-429 cooldowns across its item/profile workers. It preserves `Retry-After`
 (seconds or HTTP date), retries the failed request with bounded backoff, and
 retains successful item responses and the completed population prefix. When both
 direct profile and equipment requests return 404, the region-specific official
-character search verifies the ranked ID within its original server and faction.
-Only a complete, scoped result can confirm the ID is missing. This avoids
+character search verifies the ranked ID within its original server, faction
+and class. It checks up to five pages and requires a complete, consistent result
+to confirm the ID is missing. This avoids
 attempting item requests against stale proxy profile data. Other unavailable
 responses and inconclusive searches use Shugo's proxy before retry delays. The
 proxy carries the same official JSON and
